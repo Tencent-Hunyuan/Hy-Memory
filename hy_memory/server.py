@@ -516,8 +516,8 @@ class MemoryHTTPHandler(BaseHTTPRequestHandler):
             if key in body:
                 kwargs[key] = body[key]
 
-        for key in ("limit", "min_score", "schema_min_score", "schema_limit", "reader",
-                    "rerank"):
+        for key in ("limit", "min_score", "schema_min_score", "schema_limit",
+                    "intention_limit", "reader", "rerank"):
             if key in body:
                 kwargs[key] = body[key]
 
