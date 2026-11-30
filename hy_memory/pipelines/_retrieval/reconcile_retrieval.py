@@ -193,9 +193,11 @@ class ReconcileHybridRetriever:
         entity_boost_by_id: Dict[str, float] = {}
         query_ents = extract_entities(query_text or "", for_boost=True)
         nodes_list = list(nodes_by_id.values()) if nodes_by_id else []
-        geo_prior = float(
-            getattr(self._cfg, "geo_intent_prior", None)
-            or os.environ.get("MEMORY_HYBRID_V2_GEO_INTENT_PRIOR", "0.6")
+        # 显式配置优先（0.0 表示关闭 geo prior，不能被默认值顶掉）；
+        # 环境变量走 _float_env，空串/非数字回落默认值而不是 float() 抛错。
+        explicit_prior = getattr(self._cfg, "geo_intent_prior", None)
+        geo_prior = float(explicit_prior) if explicit_prior is not None else _float_env(
+            "MEMORY_HYBRID_V2_GEO_INTENT_PRIOR", 0.6
         )
         if not query_ents:
             if geo_prior > 0 and nodes_list:
