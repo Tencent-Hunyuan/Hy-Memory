@@ -6,6 +6,8 @@ import sys
 import textwrap
 import threading
 import time
+
+import pytest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from hy_memory.server import _request_shutdown
@@ -35,6 +37,7 @@ def test_request_shutdown_returns_promptly():
         server.server_close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGALRM does not exist on Windows; the same deadlock property is covered by test_request_shutdown_returns_promptly")
 def test_signal_handler_does_not_deadlock_the_serving_thread():
     """A signal handler calling shutdown() directly hangs forever.
 
