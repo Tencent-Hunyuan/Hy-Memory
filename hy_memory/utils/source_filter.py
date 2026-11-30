@@ -20,6 +20,11 @@ def normalize_source_filters(
     """Normalize and de-duplicate filters while preserving caller order."""
 
     def _normalize(values: Optional[Iterable[str]]) -> List[str]:
+        # 形参是 Iterable[str]，而 str 本身就是 Iterable[str]：直接把单个 source
+        # 传进来（JSON 里的 "include_sources": "web"）会被逐字符拆成 w/e/b，
+        # 白名单永不命中、整次召回被静默清空。单值按"一个 source"处理。
+        if isinstance(values, str):
+            values = (values,)
         out: List[str] = []
         seen = set()
         for value in values or ():
@@ -54,6 +59,9 @@ def source_allowed(
 
 def merge_sources(values: Iterable[Optional[str]]) -> str:
     """Return the sole normalized source, or ``mixed`` for multi-source data."""
+    if isinstance(values, str):
+        # 单个字符串按"一个 source"处理，否则会被逐字符拆成多个 source 返回 mixed。
+        values = (values,)
     sources = {
         normalize_source(value)
         for value in values
