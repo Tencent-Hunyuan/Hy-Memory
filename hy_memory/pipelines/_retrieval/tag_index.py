@@ -163,7 +163,11 @@ async def cleanup_tags_on_delete(
             logger.debug(f"[tag-index] count_memories_with_tag failed ({user_id}, {tag}): {e}")
             continue
 
-        if remaining > 0:
+        # remaining < 0 是后端「计数失败」的哨兵（vector_store_qdrant
+        # .count_memories_with_tag 在 count 抛错时返回 -1，注释写明调用方可据此
+        # 跳过清理）。只有 0 才代表"确实没有记忆再引用这个 tag"。把 -1 也当成 0
+        # 会删掉仍被其它记忆共享的 tag embedding，且删除后不可恢复。
+        if remaining != 0:
             continue
 
         try:
