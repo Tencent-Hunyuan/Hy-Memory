@@ -34,9 +34,23 @@ def _fmt_time(node: MemoryNode) -> Optional[float]:
         return None
 
 
-def _time_key(node: MemoryNode):
-    """演化链内部排序用 tiebreaker：memory_at 优先，缺失回落 gmt_created。"""
-    return node.memory_at or node.gmt_created or datetime.min
+def _time_key(node: MemoryNode) -> float:
+    """演化链内部排序用 tiebreaker：memory_at 优先，缺失回落 gmt_created。
+
+    统一折算成 epoch 秒再比：``memory_at`` 可能带时区（HTTP 接口用
+    ``datetime.fromisoformat`` 解析 ``...Z`` 这类串时得到 aware datetime），
+    而 ``__post_init__`` 填的 ``gmt_created`` 是本机 naive 时间。把两种
+    datetime 直接丢给 ``sorted``/``max`` 会抛
+    ``TypeError: can't compare offset-naive and offset-aware datetimes``，
+    整批链回溯被调用方吞掉，演化链去重随之失效。缺时间的节点仍排最后，
+    与原来 ``datetime.min`` 兜底的次序一致。
+    """
+    t = node.memory_at or node.gmt_created
+    if t is None:
+        return float("-inf")
+    if t.tzinfo is None:
+        t = t.astimezone()
+    return t.timestamp()
 
 
 def _node_to_chain_item(node: MemoryNode) -> Dict[str, Any]:
