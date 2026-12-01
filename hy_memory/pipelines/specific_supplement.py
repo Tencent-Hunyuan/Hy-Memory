@@ -389,7 +389,13 @@ def normalize_clause_selection(
             continue
         seen_parents.add(parent_index)
         parent = parents[parent_index - 1]
-        for value in item.get("candidates") or []:
+        raw_candidates = item.get("candidates")
+        if not isinstance(raw_candidates, list):
+            # 模型偶尔会把「一个候选」写成标量：字符串直接迭代会被按字符拆开，
+            # "12" 于是先命中候选 1（且能通过 grounded 校验），错误子句被当成
+            # 精确切分结果写库；整数则连迭代都不行（TypeError 直接穿出调用方）。
+            raw_candidates = [] if raw_candidates is None else [raw_candidates]
+        for value in raw_candidates:
             try:
                 candidate_index = int(value)
             except (TypeError, ValueError):
