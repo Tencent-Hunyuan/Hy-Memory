@@ -306,6 +306,14 @@ async def _generate(
         parts = text.split("```")
         text = parts[1] if len(parts) > 1 else text
         text = text.strip()
+        # 围栏首行常带语言标记（```json / ```markdown / ```text）。按 ``` 切分只会
+        # 去掉反引号，标记本身会留在正文里，被当成摘要首行写进 L3 节点并参与
+        # embedding（检索命中时内容里凭空多一个 "json"）。摘要要求是 2–4 句自然
+        # 语言，首行若只是一个纯 ASCII 的短单词，那就是语言标记。
+        first_line, sep, rest = text.partition("\n")
+        tag = first_line.strip()
+        if sep and rest.strip() and tag.isascii() and tag.isalpha() and len(tag) <= 20:
+            text = rest.strip()
     return text.strip().strip('"').strip("'").strip(), prompt, tokens
 
 
