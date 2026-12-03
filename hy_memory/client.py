@@ -3290,16 +3290,16 @@ class HyMemoryClient:
         request_id: Optional[str] = None,
         language: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """写入「调用方已抽取好的」记忆：跳过 extract，直接进 reconcile。
+        """写入调用方已抽取好的事实，跳过 LLM extract。
 
         适用场景：调用方（如 openclaw memory_add tool、上游 agent）已经把对话
-        抽象成结论性的 memory content，不需要 SDK 再跑一遍 LLM extract。SDK 仍会
-        执行完整 reconcile（与已有记忆判重 / 合并 / 矛盾演化），并落 L2_FACT。
+        抽象成结论性的 memory content。默认与已有记忆进行 reconcile（判重 / 合并 /
+        矛盾演化），并落 L2_FACT。进程启动前设置 RECONCILE_ENABLED=false 可跳过这一步。
 
         与 add() 的区别：
         - 不调 LLM extractor（省一次 LLM 调用、更快、更省 token）。
         - 不写 L1_RAW 原始节点（content 本身即事实）。
-        - contents 每条视为一条独立事实，多条会一起进 reconcile 互相判重。
+        - 一次传入多条时，仍会先做批内相似度去重。
 
         Args:
             contents: 单条事实字符串，或多条事实字符串列表。
