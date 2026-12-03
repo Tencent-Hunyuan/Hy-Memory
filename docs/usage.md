@@ -138,7 +138,14 @@ content 或回复解析不出时，`add` 与 `add_extracted` 都报 `agent_error
 具体原因在 `reconcile_error_code`（`LLM_UNAVAILABLE` / `EMPTY_RESPONSE` /
 `JSON_PARSE_FAILED` / `RECONCILE_EXCEPTION`）。此时本次一条新记忆都不落库，`add` 已写入
 的原始对话按抽取失败同样回滚（`l1_rollback.retry_safe=True`）；模型恢复后换一个
-`request_id` 重跑即可。`RECONCILE_ENABLED=false` 时不调用 reconcile，直接写入。
+`request_id` 重跑即可。
+
+如果两条说法相互矛盾，需要保留两条记录交给调用方核实，可以在启动 SDK 进程前设置
+`RECONCILE_ENABLED=false`。对已经抽取好的事实，每条单独调用一次
+`client.add_extracted(content, user_id=..., memory_at=...)`，传入各自的陈述时间。
+即使时间相同，两次写入也会各自新增一条 L2 事实。一次传入多个事实时，批内相似度去重仍会执行。
+这个开关对整个进程的普通事实写入生效：后续写入会跳过与已有事实的去重、合并和取代。
+已有的合并记录保持原状，冲突判定由调用方处理。
 
 `mode="lite"` 不执行 LLM 抽取，写入内容直接以 `L1_RAW` 形式保存。lite 的 Search 是
 严格的 raw-only 向量检索：无论调用方传入什么 `layers`、`scene` 或 `search_mode`，都只
