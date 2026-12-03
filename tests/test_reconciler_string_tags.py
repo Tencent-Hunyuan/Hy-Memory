@@ -1,13 +1,4 @@
-"""reconcile 的 ADD 路径：标量 tags 不得被拆成单字符标签。
-
-抽取结果的 `tags` 直接来自模型 JSON（`writer` 侧只做 `item.get("tags") or []`），
-模型偶尔把它写成标量字符串。无候选时 reconcile 走「全部 ADD」，那里用
-`list(meta.get("tags") or [])` 构造 ReconcileOp，于是 `"travel"` 变成
-`['t', 'r', 'a', 'v', 'e', 'l']` 六个单字符标签，随后写进节点并进 tag 索引。
-
-同文件解析 op 的地方本来就有 `if not isinstance(raw_tags, list): raw_tags =
-[raw_tags]` 的保护，ADD 路径漏了。
-"""
+"""Keep scalar extraction tags intact during direct writes and reconciliation."""
 
 import asyncio
 
@@ -83,3 +74,18 @@ class TestAddOpTags:
     def test_tuple_tags_kept_as_list(self):
         ops = _ops(("travel", "japan"))
         assert ops[0].tags == ["travel", "japan"]
+
+
+def test_writer_collects_scalar_tags_before_storage():
+    from hy_memory.pipelines.writer import MemoryWriter
+
+    extracted = {
+        "facts": [{"content": "Likes hiking", "tags": "outdoors"}],
+        "identity": [{"content": "Lives in Tokyo", "tags": "japan"}],
+        "intentions": [{"content": "Visit Kyoto", "tags": "travel"}],
+    }
+    _, memories = MemoryWriter._collect_new_memories(extracted)
+    intentions = MemoryWriter._collect_intentions(extracted)
+
+    assert [item["tags"] for item in memories] == [["outdoors"], ["japan"]]
+    assert intentions[0]["tags"] == ["travel"]

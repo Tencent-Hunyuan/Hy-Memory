@@ -18,6 +18,15 @@ from datetime import datetime
 import uuid
 
 
+def normalize_memory_tags(value: Any) -> List[str]:
+    """Treat a scalar tag from an extraction result as one tag."""
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    return []
+
+
 # ============================================================
 # 枚举类型
 # ============================================================

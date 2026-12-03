@@ -40,6 +40,7 @@ from .llm_provider import (
     _log_llm_content_enabled,
 )
 from ..config import MemoryConfig
+from ..models.memory import normalize_memory_tags
 
 logger = logging.getLogger(__name__)
 
@@ -47,20 +48,6 @@ logger = logging.getLogger(__name__)
 def is_canonical_state_node(node: Any) -> bool:
     """Canonical state projections are owned by System2's exact-key lifecycle."""
     return (getattr(node, "custom", None) or {}).get("memory_kind") == "canonical_state"
-
-
-def _as_tag_list(value: Any) -> List[str]:
-    """把 tags 归一成列表。
-
-    抽取模型偶尔把「一个标签」写成标量 `"tags": "travel"`，直接 `list()` 会按字符
-    拆成 `['t','r','a','v','e','l']` —— 单字符标签会写进节点、进 tag 索引并对召回
-    产生噪声。标量一律当成单个标签，其它非列表形态按空处理。
-    """
-    if isinstance(value, str):
-        return [value] if value else []
-    if isinstance(value, (list, tuple, set)):
-        return list(value)
-    return []
 
 
 def _log_ops_detail(ops: List["ReconcileOp"]) -> None:
@@ -861,7 +848,7 @@ class MemoryReconciler:
                                 content=meta.get("content", ""),
                                 layer=meta.get("layer"),
                                 owner=meta.get("owner") or "user",
-                                tags=_as_tag_list(meta.get("tags")),
+                                tags=normalize_memory_tags(meta.get("tags")),
                                 speculate=meta.get("speculate"),
                                 topic_paths=meta.get("topic_paths") or [],
                                 event_facet=meta.get("event_facet") or {},
@@ -959,7 +946,7 @@ class MemoryReconciler:
                         "content": meta.get("content", ""),
                         "owner": meta.get("owner") or "user",
                         "memory_at": _format_memory_at(current_time) if current_time else None,
-                        "tags": _as_tag_list(meta.get("tags")),
+                        "tags": normalize_memory_tags(meta.get("tags")),
                     }
                     if _structure_metadata_on and meta.get("topic_paths"):
                         item["topic_paths"] = meta["topic_paths"]
