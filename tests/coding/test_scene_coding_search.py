@@ -12,6 +12,7 @@ scene="coding" 的**检索侧**端到端 —— 真走 _search_coding / async_se
 所以这里的 store 是真的 sqlite + 真的向量检索，只有 embed 是 mock。
 """
 import asyncio
+from contextlib import closing
 import os
 import tempfile
 import time
@@ -123,21 +124,23 @@ class TestSearchCodingVariantEndToEnd:
         突然多收到一个字段。
         """
         await self._seed_fact(search_ctx)
-        _bind_chain(search_ctx, _seed_chain(chain_dir))
+        with closing(_seed_chain(chain_dir)) as store:
+            _bind_chain(search_ctx, store)
 
-        resp = await self._search(search_ctx, _STATEMENT, variant="working")
-        assert "chain_block" not in resp
-        assert "chain_used" not in resp
-        assert len(resp["facts"]) == 1      # 向量双层照常工作
+            resp = await self._search(search_ctx, _STATEMENT, variant="working")
+            assert "chain_block" not in resp
+            assert "chain_used" not in resp
+            assert len(resp["facts"]) == 1      # 向量双层照常工作
 
     async def test_coding_variant_returns_chain_block(self, search_ctx, chain_dir):
         """variant=coding: 召回的 fact 被挂上链，块里带分支和全部版本。"""
         await self._seed_fact(search_ctx)
-        _bind_chain(search_ctx, _seed_chain(chain_dir))
+        with closing(_seed_chain(chain_dir)) as store:
+            _bind_chain(search_ctx, store)
 
-        resp = await self._search(search_ctx, _STATEMENT, variant="coding")
-        assert len(resp["facts"]) == 1
-        assert resp["chain_used"] == [0]
+            resp = await self._search(search_ctx, _STATEMENT, variant="coding")
+            assert len(resp["facts"]) == 1
+            assert resp["chain_used"] == [0]
         blk = resp["chain_block"]
         # 分支名 —— 在错分支上改的代码会被静默丢掉，这一个 token 优先级最高
         assert "feat/q4" in blk
@@ -149,12 +152,13 @@ class TestSearchCodingVariantEndToEnd:
         """默认不注入 chain_block（省 token）；库里有链也返回空块。"""
         await self._seed_fact(search_ctx)
         # 挂上真链层，但不开启 chain_block_enabled
-        _bind_chain(search_ctx, _seed_chain(chain_dir), enable_block=False)
+        with closing(_seed_chain(chain_dir)) as store:
+            _bind_chain(search_ctx, store, enable_block=False)
 
-        resp = await self._search(search_ctx, _STATEMENT, variant="coding")
-        assert len(resp["facts"]) == 1
-        assert resp["chain_block"] == ""
-        assert resp["chain_used"] == []
+            resp = await self._search(search_ctx, _STATEMENT, variant="coding")
+            assert len(resp["facts"]) == 1
+            assert resp["chain_block"] == ""
+            assert resp["chain_used"] == []
 
     async def test_facts_not_deduped(self, search_ctx, chain_dir):
         """★ 挂上链的 fact 仍留在 facts 里 —— 刻意不去重。
@@ -162,22 +166,24 @@ class TestSearchCodingVariantEndToEnd:
         SDK 不悄悄少给数据；要"块 + 剩余 fact"的拼法由调用方按 chain_used 过滤。
         """
         await self._seed_fact(search_ctx)
-        _bind_chain(search_ctx, _seed_chain(chain_dir))
+        with closing(_seed_chain(chain_dir)) as store:
+            _bind_chain(search_ctx, store)
 
-        resp = await self._search(search_ctx, _STATEMENT, variant="coding")
-        assert resp["chain_used"] == [0]
-        assert len(resp["facts"]) == 1, "fact 被链层吃掉了"
-        assert resp["facts"][0]["fact_id"] == "f1"
+            resp = await self._search(search_ctx, _STATEMENT, variant="coding")
+            assert resp["chain_used"] == [0]
+            assert len(resp["facts"]) == 1, "fact 被链层吃掉了"
+            assert resp["facts"][0]["fact_id"] == "f1"
 
     async def test_empty_chain_store_gives_empty_block(self, search_ctx, chain_dir):
         """链层库是空的 → block 为 ""，不报错，向量双层照常返回。"""
         await self._seed_fact(search_ctx)
-        _bind_chain(search_ctx, HyCodeMem(os.path.join(chain_dir, "empty")))
+        with closing(HyCodeMem(os.path.join(chain_dir, "empty"))) as store:
+            _bind_chain(search_ctx, store)
 
-        resp = await self._search(search_ctx, _STATEMENT, variant="coding")
-        assert resp["chain_block"] == ""
-        assert resp["chain_used"] == []
-        assert len(resp["facts"]) == 1
+            resp = await self._search(search_ctx, _STATEMENT, variant="coding")
+            assert resp["chain_block"] == ""
+            assert resp["chain_used"] == []
+            assert len(resp["facts"]) == 1
 
     async def test_chain_unavailable_degrades_to_vector_only(self, search_ctx):
         """链层初始化失败 → 退回纯向量双层，不把整次 search 拖失败。"""
@@ -190,11 +196,12 @@ class TestSearchCodingVariantEndToEnd:
 
     async def test_no_fact_hit_gives_no_block(self, search_ctx, chain_dir):
         """向量层一条都没召回 → 没有挂载点，块必空（链层不自己做检索）。"""
-        _bind_chain(search_ctx, _seed_chain(chain_dir))
+        with closing(_seed_chain(chain_dir)) as store:
+            _bind_chain(search_ctx, store)
 
-        resp = await self._search(search_ctx, "完全无关的查询", variant="coding")
-        assert resp["chain_used"] == []
-        assert resp["chain_block"] == ""
+            resp = await self._search(search_ctx, "完全无关的查询", variant="coding")
+            assert resp["chain_used"] == []
+            assert resp["chain_block"] == ""
 
 
 @pytest.mark.asyncio
