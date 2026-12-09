@@ -922,3 +922,10 @@ class HyCodeMem:
 
     def close(self):
         self._repository.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
