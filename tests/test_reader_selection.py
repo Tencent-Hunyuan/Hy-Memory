@@ -34,6 +34,9 @@ def test_reader_difference_is_keyword_recall_only():
     assert HybridReadPipeline.ENABLE_KEYWORD_RECALL is True
     runtime_metadata = {
         "__module__", "__doc__", "__abstractmethods__", "_abc_impl",
+        # Python 3.13 auto-populates these two entries on every class, so they
+        # are runtime bookkeeping rather than part of the reader contract.
+        "__static_attributes__", "__firstlineno__",
     }
     assert set(LegacyReadPipeline.__dict__) - runtime_metadata == {
         "VERSION", "ENABLE_KEYWORD_RECALL",
