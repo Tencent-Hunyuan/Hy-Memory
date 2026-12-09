@@ -331,7 +331,10 @@ async def test_symlinked_alias_shares_the_database(tmp_path):
     real = tmp_path / "real"
     real.mkdir()
     alias = tmp_path / "alias"
-    alias.symlink_to(real, target_is_directory=True)
+    try:
+        alias.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
     a = KuzuGraphStore(_cfg(str(real / "g")))
     await a.initialize()
     b = KuzuGraphStore(_cfg(str(alias / "g")))
