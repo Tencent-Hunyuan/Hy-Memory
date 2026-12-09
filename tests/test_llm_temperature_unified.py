@@ -33,7 +33,7 @@ class TestNoHardcodedTemperature:
         """`temperature=0.3` 这类字面量一律不允许。"""
         offenders = []
         for py in _SRC.rglob("*.py"):
-            for i, line in enumerate(py.read_text().splitlines(), 1):
+            for i, line in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
                 stripped = line.strip()
                 if stripped.startswith("#"):
                     continue
@@ -50,7 +50,7 @@ class TestNoHardcodedTemperature:
         """子配置里 `temperature: float = 0.3` 也是绕过配置的写法。"""
         offenders = []
         for py in _SRC.rglob("*.py"):
-            for i, line in enumerate(py.read_text().splitlines(), 1):
+            for i, line in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
                 s = line.strip()
                 if s.startswith("#"):
                     continue
