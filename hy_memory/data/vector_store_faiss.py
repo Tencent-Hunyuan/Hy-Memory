@@ -77,7 +77,8 @@ class FaissVectorStore(VectorStoreBase):
 
             if index_path.exists() and payload_path.exists():
                 # 从磁盘加载
-                self._index = faiss.read_index(str(index_path))
+                with index_path.open('rb') as index_file:
+                    self._index = faiss.read_index(faiss.PyCallbackIOReader(index_file.read))
                 with open(payload_path, "r", encoding="utf-8") as f:
                     saved = json.load(f)
                 self._data = saved.get("data", {})
@@ -109,7 +110,9 @@ class FaissVectorStore(VectorStoreBase):
         index_path = persist_dir / f"{self._collection_name}.faiss"
         payload_path = persist_dir / f"{self._collection_name}.json"
 
-        faiss.write_index(self._index, str(index_path))
+        # Python opens Unicode paths directly, including on Windows.
+        with index_path.open('wb') as index_file:
+            faiss.write_index(self._index, faiss.PyCallbackIOWriter(index_file.write))
         saved = {
             "data": self._data,
             "idx_to_id": {str(k): v for k, v in self._idx_to_id.items()},
