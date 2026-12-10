@@ -49,7 +49,7 @@ def strip_tool_messages(messages: List[ChatMessage]) -> List[ChatMessage]:
         if m.has_tool_calls():
             # 保留 text，丢 tool_calls；content 为空就整条丢弃
             if m.content.strip():
-                out.append(ChatMessage(role=m.role, content=m.content))
+                out.append(ChatMessage(role=m.role, content=m.content, name=m.name))
             # else: 整条丢
             continue
         out.append(m)
