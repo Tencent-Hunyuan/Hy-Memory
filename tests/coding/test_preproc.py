@@ -52,7 +52,7 @@ class TestStripToolMessages:
     def test_strips_tool_calls_keep_text(self):
         msgs = [
             ChatMessage(role="assistant", content="text only"),
-            ChatMessage(role="assistant", content="some text",
+            ChatMessage(role="assistant", content="some text", name="Taylor",
                         tool_calls=[ToolCall(id="x", name="Read", arguments={})]),
             ChatMessage(role="assistant", content="",
                         tool_calls=[ToolCall(id="x", name="Read", arguments={})]),
@@ -63,6 +63,8 @@ class TestStripToolMessages:
         assert all(not m.has_tool_calls() for m in out)
         assert out[0].content == "text only"
         assert out[1].content == "some text"
+        assert out[1].speaker_label() == "Taylor"
+        assert msgs[1].has_tool_calls()
 
     def test_unchanged_for_pure_chat(self):
         msgs = [ChatMessage(role="user", content="a"),
