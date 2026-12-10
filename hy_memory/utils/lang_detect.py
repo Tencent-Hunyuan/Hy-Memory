@@ -156,7 +156,7 @@ def _spoken_text(value: str) -> str:
                     for block in blocks
                 )
             ):
-                return "\n".join(block["text"] for block in blocks)
+                return "\n".join(block["text"] for block in blocks).strip()
     return text
 
 
@@ -202,9 +202,9 @@ def extract_content_for_detection(
                     # instruction for the language; assistant/tool metadata
                     # must not decide it first.
                     user_text = [
-                        _spoken_text(item["content"])
+                        spoken
                         for item in decoded
-                        if item["role"] == "user" and item["content"].strip()
+                        if item["role"] == "user" and (spoken := _spoken_text(item["content"]))
                     ]
                     if user_text:
                         return user_text[-1]
@@ -225,9 +225,10 @@ def extract_content_for_detection(
                 continue
             if isinstance(c, str) and c.strip():
                 text = _spoken_text(c)
-                parts.append(text)
-                if role == "user":
-                    user_parts.append(text)
+                if text:
+                    parts.append(text)
+                    if role == "user":
+                        user_parts.append(text)
         return user_parts[-1] if user_parts else "\n".join(parts)
 
     return ""
