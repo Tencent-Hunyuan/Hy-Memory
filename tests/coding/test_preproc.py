@@ -203,3 +203,21 @@ class TestExtractToolSummary:
         assert len(summary) == 1
         assert summary[0]["user"] == ""
         assert summary[0]["tools"] == ["Read"]
+
+
+@pytest.mark.parametrize("kind", ["tool", "assistant"])
+def test_truncation_with_no_tail_keeps_only_head(kind):
+    text = "begin" + "middle" * 100
+    if kind == "tool":
+        def truncate(value):
+            return truncate_tool_result_text(value, max_bytes=128, head_bytes=5, tail_bytes=0)
+    else:
+        from hy_memory.coding.preproc import truncate_assistant_text
+
+        def truncate(value):
+            return truncate_assistant_text(value, head_chars=5, tail_chars=0)
+
+    result = truncate(text)
+    assert result.startswith("begin")
+    assert "middle" not in result
+    assert truncate(result) == result

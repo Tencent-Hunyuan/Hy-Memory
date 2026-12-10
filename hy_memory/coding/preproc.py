@@ -101,10 +101,11 @@ def truncate_tool_result_text(
     content_budget = max(2, max_bytes - marker_budget)
     requested = max(1, head_bytes + tail_bytes)
     if head_bytes + tail_bytes > content_budget:
-        head_bytes = max(1, int(content_budget * head_bytes / requested))
-        tail_bytes = max(1, content_budget - head_bytes)
+        head_bytes = max(1, int(content_budget * head_bytes / requested)) if head_bytes else 0
+        tail_bytes = content_budget - head_bytes if tail_bytes else 0
     head = raw[:head_bytes].decode("utf-8", errors="ignore")
-    tail = raw[-tail_bytes:].decode("utf-8", errors="ignore")
+    tail_start = len(raw) - tail_bytes
+    tail = raw[tail_start:].decode("utf-8", errors="ignore")
     omitted = len(raw) - head_bytes - tail_bytes
     return (
         head
@@ -183,7 +184,7 @@ def truncate_assistant_text(
     return (
         text[:head_chars]
         + f" [...{omitted} chars omitted...] "
-        + text[-tail_chars:]
+        + text[len(text) - tail_chars:]
     )
 
 
