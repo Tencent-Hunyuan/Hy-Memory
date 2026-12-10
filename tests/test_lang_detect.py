@@ -5,6 +5,7 @@ import json
 import pytest
 
 from hy_memory.utils.lang_detect import (
+    extract_content_for_detection,
     _leading_language_window,
     detect_language,
     is_chinese,
@@ -101,3 +102,15 @@ def test_reconcile_keeps_english_prompt_when_chinese_term_appears_later():
         current_date="2026-10-12 16:00",
     )
     assert prompt.startswith("You are a memory management system.")
+
+
+def test_empty_structured_user_turn_does_not_hide_previous_user_text():
+    messages = [
+        {"role": "user", "content": "请记住项目进度"},
+        {"role": "user", "content": '[{"type":"input_text","text":"  "}]'},
+    ]
+    expected = messages[0]["content"]
+
+    assert extract_content_for_detection(messages=messages) == expected
+    assert extract_content_for_detection(json.dumps(messages)) == expected
+    assert is_chinese(messages=messages)
