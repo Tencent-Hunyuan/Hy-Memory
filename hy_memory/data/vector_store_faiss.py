@@ -302,6 +302,8 @@ class FaissVectorStore(VectorStoreBase):
         created_after: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """语义检索（FAISS 搜索 + 手动 metadata 过滤）"""
+        if limit <= 0:
+            return []
 
         # 预处理过滤集合
         keys_set = set(isolation_keys) if isolation_keys else None
@@ -604,6 +606,8 @@ class FaissVectorStore(VectorStoreBase):
         import asyncio
         import numpy as np
 
+        if limit <= 0:
+            return []
         effective_uids = list(user_ids) if user_ids else ([user_id] if user_id else [])
         if not effective_uids:
             logger.warning("[vector-store] list_by_user called without user_id/user_ids, refused")
@@ -692,6 +696,8 @@ class FaissVectorStore(VectorStoreBase):
         include_sources: Optional[List[str]] = None,
         exclude_sources: Optional[List[str]] = None,
     ) -> List[MemoryNode]:
+        if limit <= 0:
+            return []
         wanted = {value for value in episode_ids if value}
         include_set = set(include_sources or [])
         exclude_set = set(exclude_sources or [])
