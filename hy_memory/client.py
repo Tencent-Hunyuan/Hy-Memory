@@ -985,7 +985,9 @@ class HyMemoryClient:
         for tc in raw_tool_calls:
             if not isinstance(tc, dict):
                 continue
-            fn = tc.get("function", {}) or {}
+            fn = tc.get("function", {})
+            if not isinstance(fn, dict):
+                continue
             args = fn.get("arguments")
             if isinstance(args, str):
                 # OpenAI 编码为 JSON 字符串
