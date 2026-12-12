@@ -199,7 +199,7 @@ class KVStore:
             return True
         
         elif self.config.backend == "redis":
-            value_str = json.dumps(value) if not isinstance(value, str) else value
+            value_str = json.dumps(value)
             if ttl > 0:
                 self._client.setex(full_key, ttl, value_str)
             else:
