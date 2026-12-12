@@ -259,7 +259,7 @@ export interface ConnectSourcesResponse {
   request_id?: string | null;
 }
 
-export type OnboardingModeIntent = "lite" | "pro";
+export type OnboardingModeIntent = "lite" | "pro" | "ultra";
 export type OnboardingSetupStep = "review" | "mode" | "model";
 
 export interface OnboardingProgressUpdate {
@@ -341,12 +341,16 @@ export interface ModelProfile {
   max_concurrency: number;
   context_window: number | null;
   disable_thinking: boolean;
+  /** The field OpenAI-compatible requests carry the output-token ceiling in. */
+  output_token_parameter?: OutputTokenParameter;
   capabilities: ModelCapabilities;
   revision: number;
   is_active: boolean;
   created_at: string;
   updated_at: string;
 }
+
+export type OutputTokenParameter = "max_tokens" | "max_completion_tokens";
 
 export interface ModelProfileInput {
   creation_operation_id?: string;
@@ -363,6 +367,7 @@ export interface ModelProfileInput {
   max_concurrency?: number;
   context_window?: number | null;
   disable_thinking?: boolean;
+  output_token_parameter?: OutputTokenParameter;
 }
 
 export interface ModelCreationOperation {
@@ -392,6 +397,7 @@ export interface ModelProfilePatch {
   max_concurrency?: number;
   context_window?: number | null;
   disable_thinking?: boolean;
+  output_token_parameter?: OutputTokenParameter;
 }
 
 export type ProbeCode =
@@ -407,7 +413,8 @@ export type ProbeCode =
   | "invalid_response"
   | "structured_output_unsupported"
   | "embedding_model_required"
-  | "embedding_unavailable";
+  | "embedding_unavailable"
+  | "output_token_parameter_rejected";
 
 export interface ModelProbeResult {
   profile_id: string;
@@ -510,6 +517,10 @@ export interface MemoryLibraryPage {
   total: number;
   offset: number;
   limit: number;
+  /** Cursor paging: opaque continuation for a page whose exact total is not read. */
+  next_cursor?: string | null;
+  has_more?: boolean;
+  total_exact?: boolean;
   /** Active evidence sources for each returned memory, from the same authorized page snapshot. */
   source_ids_by_memory?: Record<string, string[]>;
   /** When each returned memory's cited conversation happened (D96). `import`
@@ -675,7 +686,12 @@ export interface SdkUserProfileResponse {
 }
 
 export interface SdkRawRecord {
+  /** Parent SDK L1 raw storage batch. */
   raw_id: string;
+  /** Stable product identity of one turn inside `raw_id`, when unit=turn. */
+  turn_id?: string | null;
+  turn_index?: number | null;
+  turn_count?: number | null;
   content: string;
   user_id: string;
   agent_id: string;
@@ -703,8 +719,34 @@ export interface SdkRawPage {
   total: number;
   limit: number;
   offset: number;
+  unit?: "raw" | "turn";
+  next_cursor?: string | null;
+  has_more?: boolean;
+  total_exact?: boolean;
   /** A time range was applied to this page in Core (the SDK list has none). */
   time_filtered?: boolean;
+}
+
+/** Lightweight bounded-map projection. Raw text remains SDK-owned. */
+export interface SdkRawGraphItem {
+  turn_id: string;
+  raw_id: string;
+  label: string;
+  source: string;
+  session_id: string;
+  memory_at: number | null;
+  gmt_created: number | null;
+}
+
+export interface SdkRawGraphPage {
+  user_id: string;
+  items: SdkRawGraphItem[];
+  /** SDK-reported matching raw scope; `items` remains capped by `limit`. */
+  total: number;
+  limit: number;
+  offset: number;
+  /** More matching turns exist, but the product map does not auto-page them. */
+  has_more: boolean;
 }
 
 /** `GET /api/v2/memory-library/layers`: memories per SDK layer. */
@@ -1003,6 +1045,24 @@ export interface EvolveOverview {
   running: EvolveRunReceipt[];
 }
 
+/** The ultra graph's own state (Core `graph_open_guard`). */
+export interface GraphStoreStatus {
+  state:
+    | "not_used"
+    | "opening"
+    | "ready"
+    | "rebuilding_after_quarantine"
+    | "unavailable";
+  /** Every quarantine this home has seen (fewer copies are kept). */
+  quarantine_count: number;
+  last_quarantined_at: string | null;
+  /** A probe outcome (`timeout`, `rss_cap`, `crashed`, `exit_nonzero`) or
+   *  `core_died_during_probe`; optional for an older Core. */
+  last_quarantine_reason?: string | null;
+  /** Starts that died while opening the graph, not yet resolved. */
+  failed_open_attempts: number;
+}
+
 export interface MemoryModeState {
   mode: MemoryPipelineMode;
   configured_mode: MemoryPipelineMode;
@@ -1010,6 +1070,8 @@ export interface MemoryModeState {
   forced_by_env: boolean;
   modes: MemoryPipelineMode[];
   graph_build: GraphBuildState;
+  /** Optional: an older Core does not report it. */
+  graph_store?: GraphStoreStatus;
 }
 
 export interface MemoryModeChange extends MemoryModeState {
@@ -1046,9 +1108,24 @@ export interface MemoryPipelineStatus {
   evolve: EvolveOverview;
   last_evolve_at: string | null;
   graph_build: GraphBuildState;
+  graph_store?: GraphStoreStatus;
   features: Record<string, boolean | number>;
   ui_language?: string | null;
   sdk_language?: string;
+  /** The SDK graph and vector stores (`storage_backends`), configured only
+   *  through the CLI/API; absent from an older Core. */
+  storage_backends?: StorageBackendsSummary | null;
+}
+
+/** `pipeline.storage_backends` (docs/contracts/storage-backends-v1.md §4). */
+export interface StorageBackendsSummary {
+  graph: "kuzu" | "neo4j" | "memgraph";
+  vector: "chroma" | "qdrant" | "faiss";
+  is_default: boolean;
+  /** `Neo4j + Qdrant`: graph first; product names, never translated. */
+  label: string;
+  health: "ok" | "local" | "failed" | "unknown";
+  health_code: string | null;
 }
 
 export interface MemoryProcessingSummary {
@@ -1073,14 +1150,16 @@ export interface MemoryProcessingSummary {
   running: number;
   /** Rows marked `running` that no worker currently owns.
    *
-   * The difference between `running` and `in_flight_count`, floored at zero.
+   * On the SDK data plane: `running` rows whose lease is missing or has
+   * lapsed, counted in the same read as `running`. On the legacy plane: the
+   * difference between `running` and `in_flight_count`, floored at zero.
    * Non-zero means work is stranded: those tasks hold their harness's slot
    * until they are recovered, and a harness is serial, so nothing else from
    * that harness can run behind them. */
   /* Optional so that existing producers and fixtures stay valid; Core always
-   * sends it, and a reader that does not see it should treat it as unknown
-   * rather than as zero. */
-  stranded_running?: number;
+   * sends it. A reader that does not see it, or sees `null`, should treat it
+   * as unknown rather than as zero. */
+  stranded_running?: number | null;
   /** Failed and never attempted because the continuous policy was not in
    * force. Included in `failed`, but not a real extraction failure: nothing
    * was sent to HY. A revoked policy otherwise reads as a broken pipeline. */
@@ -1112,6 +1191,11 @@ export interface MemoryProcessingSummary {
   llm_backoff_until?: string | null;
   /** The provider failure behind the pause, as a stable code. */
   llm_backoff_error?: string | null;
+  /** The durable write drain: `restarting` after an unexpected exit, until it
+   * runs again. Null before startup recovery started it. */
+  write_drain?: "running" | "restarting" | "stopped" | null;
+  /** Why the drain last exited unexpectedly, as a stable code. */
+  write_drain_error?: string | null;
   /** The active memory pipeline and its graph/evolve status. */
   pipeline?: MemoryPipelineStatus | null;
   /** A running embedding switch or startup merge pauses mode mutations. */
@@ -1296,9 +1380,15 @@ export interface MemoryAddReceipt {
 }
 
 export type {
+  BackupBackend,
+  BackupEstimate,
+  BackupFailureCode,
+  BackupRequest,
   BackupRestoreFailureCode,
   BackupRestoreRequest,
   BackupRestoreResult,
+  BackupRestoreVerification,
+  BackupResult,
 } from "./backup-restore.js";
 export type {
   ContextItem,
