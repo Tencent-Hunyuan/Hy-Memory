@@ -64,6 +64,27 @@ def test_tool_calls_list_with_non_dict_items():
     assert result[0].tool_calls[0].name == "f"
 
 
+def test_malformed_function_does_not_discard_other_calls_or_messages():
+    _, messages, _ = HyMemoryClient._parse_input([
+        {
+            "role": "assistant",
+            "content": "Looking it up",
+            "tool_calls": [
+                {"id": "broken", "function": "lookup"},
+                {"id": "good", "function": {"name": "lookup", "arguments": '{"key":"k"}'}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "good", "content": "found"},
+    ])
+
+    assistant, result = messages
+    assert assistant.content == "Looking it up"
+    assert [call.to_dict() for call in assistant.tool_calls] == [
+        {"id": "good", "name": "lookup", "arguments": {"key": "k"}},
+    ]
+    assert result.tool_call_id == "good"
+
+
 def test_real_world_codebuddy_case():
     """回归验收现场：assistant 消息 tool_calls 为字符串，read_file 调用需被正确抽出。"""
     msg = {
