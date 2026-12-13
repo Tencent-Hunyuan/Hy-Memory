@@ -50,7 +50,7 @@ class FaissVectorStore(VectorStoreBase):
     def __init__(self, config: MemoryConfig):
         super().__init__(config)
         self._index = None
-        # point_id (str) → { "payload": dict, "embedding": list, "idx": int }
+        # point_id (str) → { "payload": dict, "idx": int }
         self._data: Dict[str, Dict[str, Any]] = {}
         # faiss 内部索引 int → point_id str 的映射
         self._idx_to_id: Dict[int, str] = {}
@@ -263,7 +263,6 @@ class FaissVectorStore(VectorStoreBase):
                         self._next_idx += 1
                         self._idx_to_id[idx] = point_id
                         self._data[point_id]["idx"] = idx
-                        self._data[point_id]["embedding"] = list(new_embedding)
                     for k, v in updates.items():
                         self._data[point_id]["payload"][k] = v
                     self._persist()
@@ -477,10 +476,7 @@ class FaissVectorStore(VectorStoreBase):
                     entry = self._data.get(point_id)
                     if entry is None:
                         continue
-                    embedding = entry.get("embedding")
-                    if embedding:
-                        out[nid] = list(embedding)
-                        continue
+                    # Older payload files can cache a vector from before a re-embed.
                     idx = entry.get("idx")
                     if (
                         idx is None
