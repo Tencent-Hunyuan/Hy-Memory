@@ -13,7 +13,7 @@ import { activateModelProfile } from "./model-write-flows.js";
 type ProviderPreset = {
   id: string;
   label: string;
-  provider_kind: "openai_compatible" | "ollama";
+  provider_kind: "openai_compatible" | "ollama" | "bedrock";
   base_url: string;
   model: string;
   key_required: boolean;
@@ -107,6 +107,22 @@ export const CLI_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     base_url: "",
     model: "",
     key_required: true,
+  },
+  {
+    id: "bedrock",
+    label: "Amazon Bedrock",
+    provider_kind: "bedrock",
+    base_url: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+    model: "openai.gpt-oss-20b-1:0",
+    key_required: false,
+  },
+  {
+    id: "bedrock-mantle",
+    label: "Amazon Bedrock Mantle",
+    provider_kind: "bedrock",
+    base_url: "https://bedrock-mantle.us-east-1.api.aws/v1",
+    model: "openai.gpt-oss-20b",
+    key_required: false,
   },
 ];
 
@@ -332,9 +348,13 @@ export async function runInteractiveModelSetup(
       prompter.write("模型名称不能为空，请重新选择。");
       continue;
     }
-    const apiKey = preset.key_required
-      ? await prompter.askSecret("API Key（输入不会显示）: ")
-      : undefined;
+    const bedrock = preset.provider_kind === "bedrock";
+    const apiKey = bedrock
+      ? (await prompter.askSecret("Bedrock API Key（留空使用 AWS SigV4）: ")) ||
+        undefined
+      : preset.key_required
+        ? await prompter.askSecret("API Key（输入不会显示）: ")
+        : undefined;
     if (apiKey?.toLowerCase() === "back") continue;
     if (preset.key_required && !apiKey) {
       prompter.write("未填写 API Key。输入 back 返回，或重新选择模型服务。");
@@ -363,7 +383,8 @@ export async function runInteractiveModelSetup(
         embedding_dimensions: 512,
         timeout_seconds: 90,
         max_concurrency: 4,
-        disable_thinking: true,
+        disable_thinking: !bedrock,
+        ...(bedrock ? { output_token_parameter: "max_completion_tokens" } : {}),
       },
       apiKey,
       clients.reader,

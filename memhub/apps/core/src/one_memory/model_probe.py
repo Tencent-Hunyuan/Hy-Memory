@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, overload
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from one_memory.bedrock import endpoint as bedrock_endpoint
+from one_memory.bedrock import generation_transport
 from one_memory.http_client import create_async_client
 from one_memory.model_profiles import (
     ModelCapabilities,
@@ -181,7 +183,10 @@ class ModelProber:
             return await asyncio.to_thread(self._finish, profile, (stage,), ModelCapabilities())
         secret = await asyncio.to_thread(self._secret, profile_id)
         await self._check_operation()
-        if profile.provider_kind is not ProviderKind.OLLAMA and secret is None:
+        if (
+            profile.provider_kind not in {ProviderKind.OLLAMA, ProviderKind.BEDROCK}
+            and secret is None
+        ):
             stage = ProbeStage(
                 stage="authentication",
                 ok=False,
@@ -200,29 +205,44 @@ class ModelProber:
         async with create_async_client(
             timeout=profile.timeout_seconds,
             follow_redirects=False,
-            transport=self.transport,
+            transport=generation_transport(profile, secret, self.transport),
         ) as client:
-            endpoint = await self._request_stage(
-                client,
-                "model",
-                *_models_request(profile, secret),
-                expected_model=profile.model,
-                listing_optional=True,
+            # Bedrock Runtime has no OpenAI Models API. Verify the exact
+            # model with the generation stage below. Mantle can list models.
+            route = (
+                bedrock_endpoint(profile.base_url, profile.model)
+                if profile.provider_kind is ProviderKind.BEDROCK
+                else None
             )
+            if route and route.service == "bedrock":
+                endpoint = ProbeStage(
+                    stage="model", ok=True, code=ProbeCode.MODEL_LIST_UNSUPPORTED, latency_ms=0
+                )
+            else:
+                endpoint = await self._request_stage(
+                    client,
+                    "model",
+                    *_models_request(profile, secret),
+                    expected_model=route.model if route else profile.model,
+                    listing_optional=True,
+                )
             if not endpoint.ok:
                 return await asyncio.to_thread(
                     self._finish, profile, (endpoint,), ModelCapabilities()
                 )
             # 网关没有列表接口时，这一步没有验证过任何东西，
             # 模型可用性只能由后面的生成调用来证明。
+            # Only Chat Completions forwards OpenAI's response_format.
+            # On other APIs the SDK asks for JSON in the prompt.
+            schema_refused = route is not None and route.api != "chat"
             structured = await self._request_stage(
                 client,
                 "structured_output",
-                *_structured_request(profile, secret),
+                *_structured_request(profile, secret, force_plain=schema_refused),
                 require_structured_json=True,
+                allow_json_fence=schema_refused,
             )
-            schema_refused = False
-            if structured.code is ProbeCode.STRUCTURED_OUTPUT_UNSUPPORTED:
+            if not schema_refused and structured.code is ProbeCode.STRUCTURED_OUTPUT_UNSUPPORTED:
                 # The gateway will not take the parameter. That says nothing
                 # about whether the model can generate: a compatible endpoint
                 # may reject `response_format: json_schema` while returning
@@ -330,6 +350,7 @@ class ModelProber:
         payload: dict[str, object] | None,
         *,
         require_structured_json: bool = False,
+        allow_json_fence: bool = False,
         require_embedding: bool = False,
         expected_model: str | None = None,
         listing_optional: bool = False,
@@ -415,6 +436,16 @@ class ModelProber:
             try:
                 body = response.json()
                 content = _response_content(body)
+                if allow_json_fence and isinstance(content, str):
+                    # Claude and Nova sometimes wrap the entire prompted JSON
+                    # in Markdown. Never count this as schema enforcement.
+                    lines = content.strip().splitlines()
+                    if (
+                        len(lines) >= 3
+                        and lines[0].lower() in {"```", "```json"}
+                        and lines[-1] == "```"
+                    ):
+                        content = "\n".join(lines[1:-1])
                 parsed = json.loads(content) if isinstance(content, str) else content
             except (ValueError, TypeError):
                 return _stage(
@@ -594,6 +625,13 @@ def _structured_request(
             }
         ],
     }
+    if force_plain and profile.provider_kind is ProviderKind.BEDROCK:
+        payload["messages"] = [
+            {
+                "role": "user",
+                "content": 'Reply only with this raw JSON object: {"memory_probe":true}',
+            }
+        ]
     if not force_plain:
         payload["response_format"] = {
             "type": "json_schema",

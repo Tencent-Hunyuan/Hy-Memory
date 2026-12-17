@@ -11,6 +11,7 @@ from typing import Any, Literal, Protocol, cast
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from one_memory.bedrock import generation_transport
 from one_memory.http_client import create_async_client
 from one_memory.hy_runtime_config import HY_MEMORY_READER
 from one_memory.hy_sdk_runtime import sdk_relevance_floor
@@ -302,7 +303,10 @@ class SdkMemoryAnswerer:
         recheck: _Recheck | None,
     ) -> _ModelAnswer:
         secret = await self._secret(profile)
-        if profile.provider_kind is not ProviderKind.OLLAMA and secret is None:
+        if (
+            profile.provider_kind not in {ProviderKind.OLLAMA, ProviderKind.BEDROCK}
+            and secret is None
+        ):
             raise MemoryAnswerError("memory_answer_model_secret_unavailable")
         method, url, headers, payload = _sdk_answer_request(
             profile,
@@ -314,7 +318,7 @@ class SdkMemoryAnswerer:
             async with create_async_client(
                 timeout=profile.timeout_seconds,
                 follow_redirects=False,
-                transport=self.transport,
+                transport=generation_transport(profile, secret, self.transport),
             ) as client:
                 await _recheck_generation(recheck)
                 response = await client.request(
@@ -341,7 +345,10 @@ class SdkMemoryAnswerer:
         recheck: _Recheck | None,
     ) -> AsyncIterator[str]:
         secret = await self._secret(profile)
-        if profile.provider_kind is not ProviderKind.OLLAMA and secret is None:
+        if (
+            profile.provider_kind not in {ProviderKind.OLLAMA, ProviderKind.BEDROCK}
+            and secret is None
+        ):
             raise MemoryAnswerError("memory_answer_model_secret_unavailable")
         method, url, headers, payload = _sdk_answer_request(
             profile,
@@ -354,7 +361,7 @@ class SdkMemoryAnswerer:
             async with create_async_client(
                 timeout=profile.timeout_seconds,
                 follow_redirects=False,
-                transport=self.transport,
+                transport=generation_transport(profile, secret, self.transport),
             ) as client:
                 await _recheck_generation(recheck)
                 async with client.stream(

@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
+from one_memory.bedrock import endpoint as bedrock_endpoint
 from one_memory.database import take_the_write_lock_first
 from one_memory.database_access import main_database
 from one_memory.memory_server.migrations import (
@@ -31,12 +32,14 @@ DEFAULT_OUTPUT_TOKEN_PARAMETER: OutputTokenParameter = "max_tokens"
 class ProviderKind(StrEnum):
     HY_DEFAULT = "hy_default"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
     ANTHROPIC = "anthropic"
     OLLAMA = "ollama"
     LOCAL_ONNX = "local_onnx"
 
 
 DEFAULT_BASE_URLS = {
+    ProviderKind.BEDROCK: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
     ProviderKind.OPENAI_COMPATIBLE: "https://api.openai.com/v1",
     ProviderKind.ANTHROPIC: "https://api.anthropic.com",
     ProviderKind.OLLAMA: "http://127.0.0.1:11434",
@@ -74,7 +77,13 @@ class ModelProfileInput(BaseModel):
     max_concurrency: int = Field(default=4, ge=1, le=32)
     context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
     disable_thinking: bool = True
-    output_token_parameter: OutputTokenParameter = DEFAULT_OUTPUT_TOKEN_PARAMETER
+    output_token_parameter: OutputTokenParameter = Field(
+        default_factory=lambda data: (
+            "max_completion_tokens"
+            if data["provider_kind"] is ProviderKind.BEDROCK
+            else DEFAULT_OUTPUT_TOKEN_PARAMETER
+        )
+    )
 
     @field_validator("creation_operation_id")
     @classmethod
@@ -93,6 +102,8 @@ class ModelProfileInput(BaseModel):
         if base_url is None:
             raise ValueError("base_url is required")
         validate_model_base_url(base_url)
+        if self.provider_kind is ProviderKind.BEDROCK:
+            bedrock_endpoint(base_url, self.model)
         (
             embedding_provider_kind,
             embedding_model,
@@ -112,6 +123,7 @@ class ModelProfileInput(BaseModel):
         )
         if embedding_provider in {
             ProviderKind.HY_DEFAULT,
+            ProviderKind.BEDROCK,
             ProviderKind.ANTHROPIC,
         }:
             raise ValueError("embedding provider must be OpenAI-compatible, Ollama, or local ONNX")
@@ -629,6 +641,8 @@ class ModelProfileStore:
     ) -> ModelProfile:
         current = self.require(profile_id, secrets)
         base_url = patch.base_url if patch.base_url is not None else current.base_url
+        if current.provider_kind is ProviderKind.BEDROCK:
+            bedrock_endpoint(base_url, patch.model or current.model)
         if current.provider_kind is ProviderKind.HY_DEFAULT and patch.base_url is not None:
             raise ValueError("HY default endpoint is managed by the product")
         if current.provider_kind is not ProviderKind.HY_DEFAULT and base_url:
@@ -650,7 +664,11 @@ class ModelProfileStore:
                 else current.embedding_base_url
             ),
         )
-        if embedding_provider_kind in {ProviderKind.HY_DEFAULT, ProviderKind.ANTHROPIC}:
+        if embedding_provider_kind in {
+            ProviderKind.HY_DEFAULT,
+            ProviderKind.ANTHROPIC,
+            ProviderKind.BEDROCK,
+        }:
             raise ValueError("embedding provider must be OpenAI-compatible, Ollama, or local ONNX")
         require_embedding_base_url(embedding_provider_kind, embedding_base_url)
         if (
@@ -870,7 +888,11 @@ class ModelProfileStore:
                 or version["secret_ref"] != expected_secret_ref
             ):
                 raise ModelProfileConflictError("model_profile_changed")
-            if profile.provider_kind not in {ProviderKind.OPENAI_COMPATIBLE, ProviderKind.OLLAMA}:
+            if profile.provider_kind not in {
+                ProviderKind.OPENAI_COMPATIBLE,
+                ProviderKind.OLLAMA,
+                ProviderKind.BEDROCK,
+            }:
                 raise ModelProfileUnavailableError("model_provider_not_supported")
             if profile.provider_kind is ProviderKind.OPENAI_COMPATIBLE and not expected_secret_ref:
                 raise ModelProfileUnavailableError("model_secret_required")

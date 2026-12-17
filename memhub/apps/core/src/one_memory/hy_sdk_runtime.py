@@ -26,6 +26,7 @@ from hy_memory import (
     SharedRuntime,
 )
 
+from one_memory.bedrock import generation_transport
 from one_memory.bm25_assets import configure_bm25_cache
 from one_memory.embedding_assets import (
     BUILTIN_EMBEDDING_DIMENSIONS,
@@ -425,6 +426,7 @@ def build_sdk_config(
     *,
     api_key: str | None,
     data_dir: Path,
+    http_transport_factory: Callable[[], Any] | None = None,
     features: Mapping[str, SettingValue] | Iterable[tuple[str, SettingValue]] = (),
     language: str | None = None,
     storage: ResolvedStorage | None = None,
@@ -559,6 +561,13 @@ def build_sdk_config(
             "business_store": {"backend": "sqlite", "postgres_dsn": None},
         }
     )
+    if profile.provider_kind is ProviderKind.BEDROCK:
+        # Sign IAM calls and separate Runtime's tagged reasoning for the pinned SDK.
+        config.http_transport_factory = lambda: generation_transport(
+            profile, api_key, http_transport_factory() if http_transport_factory else None
+        )
+    else:
+        config.http_transport_factory = http_transport_factory
     return apply_sdk_language(apply_sdk_features(config, features), language)
 
 
@@ -693,11 +702,11 @@ def _acquire_client(
         cast(MemoryMode, mode),
         api_key=api_key,
         data_dir=data_dir,
+        http_transport_factory=http_transport_factory,
         features=features,
         language=language,
         storage=storage,
     )
-    config.http_transport_factory = http_transport_factory
     mismatch = inspect_graph_width_mismatch(config)
     if mismatch is not None:
         raise GraphWidthMismatchError(mismatch)
@@ -740,6 +749,7 @@ def _generation_access(
     if profile.provider_kind is ProviderKind.LOCAL_ONNX:
         return _LOCAL_ONNX_PLACEHOLDER_URL, "local-read-only"
     if profile.provider_kind not in {
+        ProviderKind.BEDROCK,
         ProviderKind.OPENAI_COMPATIBLE,
         ProviderKind.OLLAMA,
     }:
@@ -747,6 +757,8 @@ def _generation_access(
     endpoint = _openai_endpoint(profile.provider_kind, profile.base_url)
     if profile.provider_kind is ProviderKind.OLLAMA:
         return endpoint, "ollama"
+    if profile.provider_kind is ProviderKind.BEDROCK:
+        return endpoint, api_key or "aws-sigv4"
     if not api_key:
         raise HySdkRuntimeError("hy_sdk_model_api_key_missing")
     return endpoint, api_key

@@ -147,6 +147,137 @@ def test_openai_compatible_probe_checks_model_and_structured_output(tmp_path) ->
     assert requests[1].url.path == "/v1/chat/completions"
 
 
+@pytest.mark.parametrize("iam", [True, False])
+@pytest.mark.parametrize(
+    ("base", "model", "service"),
+    [
+        (
+            "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+            "openai.gpt-oss-20b-1:0",
+            "bedrock",
+        ),
+        ("https://bedrock-mantle.us-east-1.api.aws/v1", "openai.gpt-oss-20b", "bedrock-mantle"),
+    ],
+)
+def test_bedrock_generation_and_separate_embedding(
+    tmp_path, monkeypatch, base, model, service, iam
+) -> None:
+    if iam:
+        pytest.importorskip("botocore")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "test-session")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "127.0.0.1":
+            assert "Authorization" not in request.headers
+            return httpx.Response(200, json={"embeddings": [[0.1, 0.2]]})
+        if iam:
+            assert f"/us-east-1/{service}/aws4_request" in request.headers["Authorization"]
+            assert request.headers["X-Amz-Security-Token"] == "test-session"
+        else:
+            assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+        if request.method == "GET":
+            assert service == "bedrock-mantle" and str(request.url) == f"{base}/models"
+            return httpx.Response(200, json={"data": [{"id": model}]})
+        assert str(request.url) == f"{base}/chat/completions"
+        body = json.loads(request.content)
+        assert body["model"] == model
+        assert body["max_completion_tokens"] == 256
+        assert "max_tokens" not in body and "reasoning_effort" not in body
+        prefix = "<reasoning>fixture</reasoning>\n" if service == "bedrock" else ""
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": prefix + '{"memory_probe": true}'}}]}
+        )
+
+    store = ModelProfileStore(tmp_path / "one-memory.sqlite3")
+    secrets = InMemorySecretStore()
+    profile = store.create(
+        ModelProfileInput(
+            name="Amazon Bedrock",
+            provider_kind=ProviderKind.BEDROCK,
+            base_url=base,
+            model=model,
+            disable_thinking=False,
+            embedding_model="nomic-embed-text",
+            embedding_provider_kind=ProviderKind.OLLAMA,
+            embedding_base_url="http://127.0.0.1:11434",
+            api_key=None if iam else SecretStr(API_KEY),
+        ),
+        secrets,
+    )
+    prober = ModelProber(store=store, secrets=secrets, transport=httpx.MockTransport(handler))
+    result = asyncio.run(prober.probe(profile.profile_id))
+    expected = ProbeCode.MODEL_LIST_UNSUPPORTED if service == "bedrock" else ProbeCode.OK
+    assert result.stages[0].code is expected
+    assert result.capabilities.model_available
+    assert result.capabilities.embedding_available
+    assert store.activate(profile.profile_id, secrets).is_active
+    if not iam:
+        from one_memory.bedrock import generation_transport
+
+        with pytest.raises(ValueError, match="saved Bedrock API key"):
+            generation_transport(profile, None)
+
+
+@pytest.mark.parametrize("fence", ["", "```json\n", "```\n"])
+def test_mantle_probe_lists_bare_model_and_uses_messages(tmp_path, fence) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.path == "/v1/models"
+            return httpx.Response(200, json={"data": [{"id": "anthropic.claude-example"}]})
+        if request.url.path == "/api/embed":
+            assert "x-api-key" not in request.headers
+            return httpx.Response(200, json={"embeddings": [[0.1, 0.2]]})
+        assert request.url.path == "/anthropic/v1/messages"
+        assert request.headers["x-api-key"] == API_KEY
+        assert "authorization" not in request.headers
+        assert json.loads(request.content)["model"] == "anthropic.claude-example"
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "type": "text",
+                        "text": fence + '{"memory_probe":true}' + ("\n```" if fence else ""),
+                    }
+                ],
+                "stop_reason": "end_turn",
+            },
+        )
+
+    store = ModelProfileStore(tmp_path / "one-memory.sqlite3")
+    secrets = InMemorySecretStore()
+    profile = store.create(
+        ModelProfileInput(
+            name="Mantle",
+            provider_kind=ProviderKind.BEDROCK,
+            base_url="https://bedrock-mantle.us-east-1.api.aws/v1",
+            model="messages/anthropic.claude-example",
+            api_key=SecretStr(API_KEY),
+            embedding_model="nomic-embed-text",
+            embedding_provider_kind=ProviderKind.OLLAMA,
+            embedding_base_url="http://127.0.0.1:11434",
+        ),
+        secrets,
+    )
+    prober = ModelProber(store=store, secrets=secrets, transport=httpx.MockTransport(handle))
+    result = asyncio.run(prober.probe(profile.profile_id))
+    assert result.capabilities.model_available
+    assert not result.capabilities.structured_output
+    assert result.capabilities.embedding_available
+
+
+def test_bedrock_profiles_reject_an_unrelated_host() -> None:
+    with pytest.raises(ValueError, match="regional Bedrock"):
+        ModelProfileInput(
+            name="Invalid",
+            provider_kind=ProviderKind.BEDROCK,
+            model="example",
+            base_url="https://bedrock-runtime.us-east-1.amazonaws.com.example/openai/v1",
+        )
+
+
 def test_probe_uses_local_embedding_endpoint_for_remote_generator(tmp_path) -> None:
     requests: list[httpx.Request] = []
 

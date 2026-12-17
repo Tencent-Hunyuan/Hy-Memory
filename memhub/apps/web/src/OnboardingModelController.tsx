@@ -213,7 +213,7 @@ export function OnboardingModelController({
         timeout_seconds: "",
         max_concurrency: "",
         context_window: "",
-        disable_thinking: true,
+        disable_thinking: preset?.provider !== "bedrock",
       };
       technicalTouched.current.clear();
       setSaved(null);
@@ -231,6 +231,7 @@ export function OnboardingModelController({
         apiKey: draft.api_key,
         keyRequired:
           draft.provider_kind !== "ollama" &&
+          draft.provider_kind !== "bedrock" &&
           !(saved?.has_configured_api_key ?? saved?.has_api_key),
       });
     if (Object.keys(next).length) {
@@ -246,6 +247,9 @@ export function OnboardingModelController({
       base_url: draft.base_url.trim(),
       api_key: draft.api_key.trim() || undefined,
       disable_thinking: draft.disable_thinking,
+      ...(draft.provider_kind === "bedrock"
+        ? { output_token_parameter: "max_completion_tokens" }
+        : {}),
     };
     if (
       technicalTouched.current.has("timeout_seconds") &&
@@ -445,7 +449,7 @@ export function OnboardingModelController({
           ...PROVIDER_PRESETS.map((preset) => ({
             id: preset.id,
             label: preset.label,
-            keyRequired: preset.provider !== "ollama",
+            keyRequired: preset.provider === "openai_compatible",
             supported: true,
           })),
           {

@@ -60,7 +60,7 @@ describe("model profile create request", () => {
   it("enforces the same bounds as the CLI", () => {
     const cases: Array<[Partial<ModelProfileInput>, string]> = [
       [{ name: "" }, "name_invalid"],
-      [{ provider_kind: "bedrock" as never }, "provider_kind_invalid"],
+      [{ provider_kind: "unknown" as never }, "provider_kind_invalid"],
       [{ timeout_seconds: 601 }, "timeout_seconds_invalid"],
       [{ max_concurrency: 33 }, "max_concurrency_invalid"],
       [{ context_window: 512 }, "context_window_invalid"],
@@ -76,6 +76,19 @@ describe("model profile create request", () => {
         code,
       );
     }
+  });
+
+  it("accepts a regional Bedrock profile without an inline key", () => {
+    const { body } = buildModelProfileCreateRequest(
+      input({
+        provider_kind: "bedrock",
+        base_url: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        model: "openai.gpt-oss-20b-1:0",
+      }),
+      OP,
+    );
+    expect(body.provider_kind).toBe("bedrock");
+    expect(body).not.toHaveProperty("api_key");
   });
 
   it("carries the profile's output-token field (#287)", () => {
@@ -153,7 +166,7 @@ describe("model profile write receipt", () => {
   it("rejects every field the CLI rejects", () => {
     const cases: Array<[string, Partial<ModelProfile>]> = [
       ["name", { name: "x".repeat(257) }],
-      ["provider_kind", { provider_kind: "bedrock" as never }],
+      ["provider_kind", { provider_kind: "unknown" as never }],
       ["model", { model: "x".repeat(257) }],
       ["has_api_key", { has_api_key: "yes" as never }],
       ["is_active", { is_active: 1 as never }],
