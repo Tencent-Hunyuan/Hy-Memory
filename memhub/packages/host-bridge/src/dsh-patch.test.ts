@@ -55,6 +55,27 @@ const SERVER = {
   },
 };
 
+/** A server whose paths are long enough that Harness folds them on rewrite. */
+const LONG_SERVER = {
+  command:
+    "/Users/demo/Library/Application Support/One Memory/current/bin/node",
+  args: [
+    "/Users/demo/Library/Application Support/One Memory/current/host-bridge/mcp.cjs",
+  ],
+  env: {
+    ELECTRON_RUN_AS_NODE: "1",
+    ONE_MEMORY_MANAGED_BY: "one-memory",
+  },
+};
+
+/** Wrap a block body in the sentinels of a real install, not a copy of them. */
+function inBlock(body: string): string {
+  const lines = putDshServer(PRISTINE, SERVER).split("\n");
+  const begin = lines.find((line) => line.includes(">>>")) ?? "";
+  const end = lines.find((line) => line.includes("<<<")) ?? "";
+  return `${begin}\n${body}${end}\n`;
+}
+
 describe("dsh patch editing", () => {
   it("replaces the empty list rather than appending after it", () => {
     const written = putDshServer(PRISTINE, SERVER);
@@ -137,5 +158,165 @@ describe("dsh patch editing", () => {
     const written = putDshServer(PRISTINE, awkward);
 
     expect(readDshServer(written)).toEqual(awkward);
+  });
+});
+
+describe("dsh reflow round trip", () => {
+  // Harness rewrites the whole file when it loads it, so the managed block
+  // comes back folded: long values wrap across lines, and the sequence may
+  // come back as a flow list broken past the line width or as block items.
+  // That is equivalent YAML, and reading it as anything else than what was
+  // installed makes the verifier call a reflow a config change (#572).
+
+  it("reads command and args folded the way the host rewrites them", () => {
+    const reflowed = inBlock(`- insert:
+    - id: ${DSH_ROW_ID}
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: onememory
+        transport: stdio
+        command: '/Users/demo/Library/Application Support/One
+          Memory/current/bin/node'
+        args:
+          [
+            '/Users/demo/Library/Application Support/One
+              Memory/current/host-bridge/mcp.cjs'
+          ]
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          ONE_MEMORY_MANAGED_BY: 'one-memory'
+`);
+
+    expect(readDshServer(reflowed)).toEqual(LONG_SERVER);
+  });
+
+  it("reads a flow sequence wrapped mid-list with a trailing comma", () => {
+    const reflowed = inBlock(`- insert:
+    - id: ${DSH_ROW_ID}
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: onememory
+        transport: stdio
+        command: /Users/demo/Library/Application Support/One
+          Memory/current/bin/node
+        args: ['--flag',
+          '/Users/demo/Library/Application Support/One Memory/current/host-bridge/mcp.cjs']
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          ONE_MEMORY_MANAGED_BY: 'one-memory'
+`);
+
+    expect(readDshServer(reflowed)).toEqual({
+      ...LONG_SERVER,
+      args: ["--flag", ...LONG_SERVER.args],
+    });
+  });
+
+  it("reads args as block items, folded ones included", () => {
+    const reflowed = inBlock(`- insert:
+    - id: ${DSH_ROW_ID}
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: onememory
+        transport: stdio
+        command: '/Users/demo/Library/Application Support/One Memory/current/bin/node'
+        args:
+          - /Users/demo/Library/Application Support/One
+            Memory/current/host-bridge/mcp.cjs
+          - --flag
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          ONE_MEMORY_MANAGED_BY: 'one-memory'
+`);
+
+    expect(readDshServer(reflowed)).toEqual({
+      ...LONG_SERVER,
+      args: [...LONG_SERVER.args, "--flag"],
+    });
+  });
+
+  it("reads a folded env value back as one value", () => {
+    const reflowed = inBlock(`- insert:
+    - id: ${DSH_ROW_ID}
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: onememory
+        transport: stdio
+        command: '/Users/demo/Library/Application Support/One Memory/current/bin/node'
+        args: ['/Users/demo/Library/Application Support/One Memory/current/host-bridge/mcp.cjs']
+        env:
+          ONE_MEMORY_HOME: '/Users/demo/Library/Application Support/One
+            Memory/current'
+`);
+
+    expect(readDshServer(reflowed)).toEqual({
+      ...LONG_SERVER,
+      env: {
+        ONE_MEMORY_HOME:
+          "/Users/demo/Library/Application Support/One Memory/current",
+      },
+    });
+  });
+
+  it("reads block items written at the key's own indent", () => {
+    const reflowed = inBlock(`- insert:
+    - id: ${DSH_ROW_ID}
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: onememory
+        transport: stdio
+        command: '/Users/demo/Library/Application Support/One Memory/current/bin/node'
+        args:
+        - '/Users/demo/Library/Application Support/One Memory/current/host-bridge/mcp.cjs'
+        - --flag
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          ONE_MEMORY_MANAGED_BY: 'one-memory'
+`);
+
+    expect(readDshServer(reflowed)).toEqual({
+      ...LONG_SERVER,
+      args: [...LONG_SERVER.args, "--flag"],
+    });
+  });
+
+  it("reads the whole block back after the host reindents it", () => {
+    const reflowed = inBlock(`-   insert:
+      -   id: ${DSH_ROW_ID}
+          name: '@deepseek-ai/dsh-mcp-client'
+          config:
+            serverName: onememory
+            transport: stdio
+            command: /Users/demo/Library/Application Support/One
+              Memory/current/bin/node
+            args:
+              - /Users/demo/Library/Application Support/One Memory/current/host-bridge/mcp.cjs
+            env:
+              ELECTRON_RUN_AS_NODE: '1'
+              ONE_MEMORY_MANAGED_BY: 'one-memory'
+`);
+
+    expect(readDshServer(reflowed)).toEqual(LONG_SERVER);
+  });
+
+  it("reads a folded path with a quote in it back unchanged", () => {
+    const reflowed = inBlock(`- insert:
+    - id: ${DSH_ROW_ID}
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: onememory
+        transport: stdio
+        command: '/Users/o''brien/Library/Application Support/One
+          Memory/current/bin/node'
+        args: ['/Users/o''brien/mcp.cjs']
+        env: {}
+`);
+
+    expect(readDshServer(reflowed)).toEqual({
+      command:
+        "/Users/o'brien/Library/Application Support/One Memory/current/bin/node",
+      args: ["/Users/o'brien/mcp.cjs"],
+      env: {},
+    });
   });
 });
