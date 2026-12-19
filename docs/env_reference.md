@@ -20,11 +20,13 @@
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `MEMORY_LLM_PROVIDER` | `openai` | OpenAI-compatible Chat Completions 协议 |
-| `MEMORY_LLM_MODEL` | `gpt-4.1-nano` | 模型名 |
-| `MEMORY_LLM_API_KEY` | — | 回退：`LLM_API_KEY`、`OPENAI_API_KEY` |
-| `MEMORY_LLM_BASE_URL` | — | 回退到 `LLM_BASE_URL` |
-| `MEMORY_LLM_OUTPUT_TOKEN_PARAMETER` | `max_tokens` | Chat Completions output limit field; set to `max_completion_tokens` for endpoints that require it. Applies to the SDK LLM provider. `MEMORY_LLM_EXTRA_BODY` is merged afterwards and may override or add either limit field; omit those keys when using this setting. |
+| `MEMORY_LLM_PROVIDER` | `openai` | 另支持 `bedrock`（Runtime）和 `bedrock_mantle`。不指定接口时均使用 Chat Completions。 |
+| `AWS_REGION` | `us-east-1` | Bedrock 区域。未设置时先读取 `AWS_DEFAULT_REGION`。 |
+| `AWS_BEARER_TOKEN_BEDROCK` | — | Bedrock API 密钥，优先使用 `MEMORY_LLM_API_KEY`。两者均留空时使用 AWS 凭据链和 SigV4，需安装 `hy-memory[bedrock]`。 |
+| `MEMORY_LLM_MODEL` | `gpt-4.1-nano` | Bedrock Runtime 默认 `openai.gpt-oss-20b-1:0`，Mantle 默认 `openai.gpt-oss-20b`。Runtime GPT-OSS 的前置推理区块会单独归入 `reasoning_content`，正文可直接解析为 JSON。 |
+| `MEMORY_LLM_API_KEY` | — | 仅非 Bedrock 服务回退到 `LLM_API_KEY`、`OPENAI_API_KEY`。 |
+| `MEMORY_LLM_BASE_URL` | — | Bedrock 自动使用所选区域的官方地址。支持 Mantle 的 `/v1` 和 `/openai/v1`。其他服务回退到 `LLM_BASE_URL`。 |
+| `MEMORY_LLM_OUTPUT_TOKEN_PARAMETER` | `max_tokens` | 两种 Bedrock 服务默认使用 `max_completion_tokens`。SDK 会在最后合并 `MEMORY_LLM_EXTRA_BODY`，请避免在其中再次传入令牌上限。 |
 | `MEMORY_LLM_TEMPERATURE` | `0.1` | 统一温度；`none` / `omit` / 空值表示不发送 |
 | `MEMORY_LLM_OMIT_TEMPERATURE` | `false` | `true` 时完全不发送 `temperature` |
 | `MEMORY_LLM_MAX_TOKENS` | `1024` | 通用生成上限 |
@@ -37,6 +39,51 @@
 | `MEMORY_FEW_SHOT_ENABLED` | `false` | 为内置 Extractor/Reconcile prompt 附加 few-shot |
 | `MEMORY_ENABLE_INTENTION` | `true` | 是否抽取并写入 L7 Intention |
 | `MEMORY_LOG_LLM_CONTENT` | `false` | `true` 才允许日志记录完整 prompt/response |
+
+### Amazon Bedrock
+
+先安装 `hy-memory[bedrock]`。SDK 使用可选的 [Botocore](https://github.com/boto/botocore)
+（Apache-2.0）进行 SigV4 签名和解析 AWS 事件流。选择 `bedrock` 或 `bedrock_mantle`，
+并删除示例中原有的 `MEMORY_LLM_MODEL`、`MEMORY_LLM_API_KEY` 和 `MEMORY_LLM_BASE_URL`。
+不设置模型时，SDK 会按服务选择 GPT-OSS 的默认模型。要指定其他模型或接口，
+请将 `MEMORY_LLM_MODEL` 设置为下表中的模型配置。下表使用 `us-east-1`。
+
+| 服务 | API | 模型配置 |
+| --- | --- | --- |
+| Runtime | InvokeModel / InvokeModelWithResponseStream | `invoke/us.anthropic.claude-haiku-4-5-20251001-v1:0` |
+| Runtime | Converse / ConverseStream | `converse/us.amazon.nova-lite-v1:0` |
+| Runtime | Chat Completions | `chat/openai.gpt-oss-20b-1:0` |
+| Runtime | Responses | `responses/us.openai.gpt-5.4` |
+| Runtime | Messages | `messages/us.anthropic.claude-haiku-4-5-20251001-v1:0` |
+| Mantle | Chat Completions | `chat/openai.gpt-oss-20b` |
+| Mantle | Responses | `responses/openai.gpt-oss-20b` |
+| Mantle | Messages | `messages/anthropic.claude-haiku-4-5` |
+
+使用 Chat Completions 或 Responses 发送图片时，Runtime 可选 `us.openai.gpt-5.4`，Mantle 可选 `openai.gpt-5.4`。模型名仍需保留接口前缀。Mantle 会为 GPT-5 和 GPT-6 自动选择 `/openai/v1`，GPT-OSS 使用 `/v1` 且只接受文本。
+
+Invoke 支持能识别出 Claude 或 Nova 的模型 ID 和 ARN。无法判断模型系列的配置文件请使用 Converse。
+Runtime GPT-OSS 仅在前置 `<reasoning>` 区块闭合时分离推理内容，截断时保留原文。
+工具和内联图片需选用支持相应输入的模型。
+
+本地可运行 `uv run --extra bedrock pytest tests/test_bedrock*.py` 验证请求和签名。
+测试使用模拟凭据和本地响应，无需配置 AWS 账户。
+
+Responses 调用使用 `store=false`。使用 `LLMProvider.complete_messages` 获取完整答复，
+或逐块读取 `LLMProvider.stream_messages`，后者不会自动重放部分返回的请求。
+
+```python
+async for chunk in provider.stream_messages([{"role": "user", "content": "你好"}]):
+    for choice in chunk.choices:
+        print(choice.delta.content or "", end="")
+```
+
+已配置凭据后，可在源码根目录执行一次付费测试。将 `BEDROCK_TEST_STREAM` 设为
+`0` 检测非流式调用，设置 `BEDROCK_TEST_MODE=tool` 或 `image` 检测工具或图片。
+
+```sh
+BEDROCK_TEST_SURFACE=runtime-converse BEDROCK_TEST_MODEL=us.amazon.nova-lite-v1:0 \
+  BEDROCK_TEST_STREAM=1 uv run --extra bedrock python -m scripts.bedrock_smoke
+```
 
 ## Embedding
 

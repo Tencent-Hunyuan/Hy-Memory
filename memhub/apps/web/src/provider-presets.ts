@@ -16,6 +16,7 @@
  * is the most defensible default available without spending the user's money.
  * - OpenAI: the placeholder already shown by the model name field in
  *   `ModelSettings.tsx`. Never called from this repository.
+ * - Amazon Bedrock Runtime: https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html
  * - DeepSeek: vendor-compatible endpoint and a dated quickstart model id;
  *   `apps/core/tests/test_matter_discovery.py` uses the same endpoint shape.
  * - 阿里云百炼 / Kimi / 智谱 / 火山方舟 / 腾讯混元 / 硅基流动 / OpenRouter:
@@ -41,6 +42,20 @@ export const PROVIDER_PRESETS = [
     provider: "openai_compatible",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
+  },
+  {
+    id: "bedrock",
+    label: "Amazon Bedrock",
+    provider: "bedrock",
+    baseUrl: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+    model: "openai.gpt-oss-20b-1:0",
+  },
+  {
+    id: "bedrock-mantle",
+    label: "Amazon Bedrock Mantle",
+    provider: "bedrock",
+    baseUrl: "https://bedrock-mantle.us-east-1.api.aws/v1",
+    model: "openai.gpt-oss-20b",
   },
   {
     id: "deepseek",

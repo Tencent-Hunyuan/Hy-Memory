@@ -313,6 +313,7 @@ export interface ImportIssue {
 export type ProviderKind =
   | "hy_default"
   | "openai_compatible"
+  | "bedrock"
   | "anthropic"
   | "ollama"
   | "local_onnx";

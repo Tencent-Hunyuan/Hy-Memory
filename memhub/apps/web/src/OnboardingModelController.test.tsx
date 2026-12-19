@@ -440,6 +440,30 @@ it("creates a cold-start profile without embedding or Core-owned runtime default
     expect(input).not.toHaveProperty(key);
 });
 
+it("uses the Bedrock model ID and supported generation parameters", async () => {
+  models.profiles = [];
+  models.create.mockResolvedValueOnce(activeProfile);
+  render(<OnboardingModelController sourceNames={[]} onBack={vi.fn()} />);
+  for (const patch of [{ provider_id: "bedrock" }, { api_key: "test-key" }]) {
+    await act(async () => {
+      (currentStep().onDraftChange as (value: Record<string, unknown>) => void)(
+        patch,
+      );
+    });
+  }
+  await act(async () => {
+    await (currentStep().onSaveDraft as () => Promise<void>)();
+  });
+  expect(models.create.mock.calls[0][0]).toMatchObject({
+    provider_kind: "bedrock",
+    base_url: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+    model: "openai.gpt-oss-20b-1:0",
+    api_key: "test-key",
+    output_token_parameter: "max_completion_tokens",
+    disable_thinking: false,
+  });
+});
+
 it("clears inherited runtime display on provider switch and creates with Core defaults", async () => {
   models.profiles = [];
   models.create.mockResolvedValueOnce({

@@ -24,6 +24,7 @@ export class ModelProfileInputError extends Error {}
 const PROVIDERS: readonly ProviderKind[] = [
   "hy_default",
   "openai_compatible",
+  "bedrock",
   "anthropic",
   "ollama",
   "local_onnx",

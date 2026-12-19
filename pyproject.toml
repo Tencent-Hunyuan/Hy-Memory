@@ -34,6 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+bedrock = ["botocore>=1.39,<2"]
 qdrant = ["qdrant-client", "fastembed"]
 faiss = ["faiss-cpu"]
 graph = ["neo4j"]
@@ -60,10 +61,18 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["hy_memory*"]
+# MemHub builds a standalone Core against a pinned, published SDK.
+# Bundle just the shared protocol package in this SDK wheel as well.
+where = [".", "memhub/apps/core/src/one_memory"]
+include = ["hy_memory*", "hy_bedrock*"]
 exclude = ["tests*"]
 
+[tool.ty.environment]
+# Mirror the second setuptools package root when checking an editable SDK.
+extra-paths = ["memhub/apps/core/src/one_memory"]
+
 [tool.pytest.ini_options]
+pythonpath = ["memhub/apps/core/src/one_memory"]
 testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"

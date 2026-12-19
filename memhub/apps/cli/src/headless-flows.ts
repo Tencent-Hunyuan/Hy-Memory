@@ -21,6 +21,7 @@ const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const PROVIDERS = [
   "hy_default",
   "openai_compatible",
+  "bedrock",
   "anthropic",
   "ollama",
   "local_onnx",

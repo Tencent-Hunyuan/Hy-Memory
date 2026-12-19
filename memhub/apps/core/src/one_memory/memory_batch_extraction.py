@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from one_memory.bedrock import generation_transport
 from one_memory.http_client import create_async_client
 from one_memory.imports.models import EvidenceRecord
 from one_memory.model_profiles import (
@@ -51,6 +52,7 @@ class MemoryBatchExtractor:
         if not records:
             return ()
         if profile.provider_kind not in {
+            ProviderKind.BEDROCK,
             ProviderKind.OLLAMA,
             ProviderKind.OPENAI_COMPATIBLE,
         }:
@@ -119,7 +121,7 @@ class MemoryBatchExtractor:
             async with create_async_client(
                 timeout=profile.timeout_seconds,
                 follow_redirects=False,
-                transport=self.transport,
+                transport=generation_transport(profile, api_key, self.transport),
             ) as client:
                 response = await client.post(
                     f"{base_url}/chat/completions",

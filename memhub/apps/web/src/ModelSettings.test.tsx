@@ -316,6 +316,35 @@ describe("ModelSettings", () => {
     expect(screen.getByText(/只需配置生成模型/)).toBeTruthy();
   });
 
+  it("saves a regional Bedrock profile without probing or reusing a key", async () => {
+    const user = userEvent.setup();
+    render(<ModelSettings />);
+    await user.click(screen.getByRole("button", { name: "编辑配置" }));
+    await user.click(screen.getByLabelText("服务商预设"));
+    await user.click(
+      within(screen.getByRole("listbox")).getByRole("option", {
+        name: "Amazon Bedrock",
+      }),
+    );
+    expect(screen.getByLabelText(/^API Key/)).toHaveProperty("value", "");
+    const base = screen.getByLabelText("Base URL");
+    const endpoint =
+      "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1";
+    fireEvent.change(base, { target: { value: endpoint } });
+    await user.type(screen.getByLabelText(/^API Key/), "test-key");
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider_kind: "bedrock",
+        api_key: "test-key",
+        base_url: endpoint,
+        model: "openai.gpt-oss-20b-1:0",
+        output_token_parameter: "max_completion_tokens",
+      }),
+    );
+    expect(probeProfile).not.toHaveBeenCalled();
+  });
+
   it("edits an existing custom profile without creating another UUID or refilling the stored key", async () => {
     update.mockResolvedValue(profile);
     render(<ModelSettings />);

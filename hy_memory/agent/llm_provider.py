@@ -24,7 +24,8 @@ Agent Memory - LLM Provider
     print(response.tokens_used)
 """
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, AsyncIterator, Optional, List
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
@@ -477,7 +478,8 @@ class LLMProvider:
             tool_choice=tool_choice,
         )
 
-    async def _chat_completions(
+    @asynccontextmanager
+    async def _chat_request(
         self,
         messages: List[Dict[str, Any]],
         *,
@@ -486,11 +488,8 @@ class LLMProvider:
         stop: Optional[List[str]] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Optional[Any] = None,
-    ) -> LLMResponse:
-        """OpenAI Chat Completions 的唯一实现。
-
-        All supported endpoints use the OpenAI-compatible Chat Completions API.
-        """
+    ):
+        """Hold a client lease and concurrency slot through the entire response."""
         try:
             from openai import AsyncOpenAI
         except ImportError:
@@ -513,7 +512,20 @@ class LLMProvider:
                 "max_retries": 0,
             }
             transport_factory = getattr(self.config, "http_transport_factory", None)
-            if callable(transport_factory):
+            if self.config.llm.provider in ("bedrock", "bedrock_mantle"):
+                import httpx
+                from hy_bedrock.transport import AsyncBedrockTransport
+
+                # Construct the final AWS request before signing each attempt.
+                client_options["api_key"] = api_key or "aws-sigv4"
+                client_options["http_client"] = httpx.AsyncClient(
+                    transport=AsyncBedrockTransport(
+                        base_url, iam=not api_key,
+                        inner=transport_factory() if callable(transport_factory) else None,
+                    ),
+                    follow_redirects=False,
+                )
+            elif callable(transport_factory):
                 import httpx
 
                 client_options["http_client"] = httpx.AsyncClient(
@@ -556,7 +568,7 @@ class LLMProvider:
         users[client] = users.get(client, 0) + 1
         try:
             async with llm_slot():
-                response = await client.chat.completions.create(**kwargs)
+                yield client, kwargs
         except Exception:
             # A failing call may belong to an already retired generation. Do
             # not evict a newer client created while that call was in flight.
@@ -580,6 +592,45 @@ class LLMProvider:
                         pass
                     else:
                         retired.discard(client)
+
+    async def stream_messages(
+        self,
+        messages: List[Dict[str, Any]],
+        max_tokens: int = 500,
+        temperature: Optional[float] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+        audit_stage: Optional[str] = None,
+    ) -> AsyncIterator[Any]:
+        """Yield ChatCompletionChunk objects without replaying partial replies."""
+        with model_call_stage(audit_stage):
+            async with self._chat_request(
+                messages, max_tokens=max_tokens, temperature=temperature,
+                tools=tools, tool_choice=tool_choice,
+            ) as (client, kwargs):
+                stream = await client.chat.completions.create(**kwargs, stream=True)
+                self._total_calls += 1
+                async with stream:
+                    async for chunk in stream:
+                        if chunk.usage:
+                            self._total_tokens += chunk.usage.total_tokens or 0
+                        yield chunk
+
+    async def _chat_completions(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        max_tokens: int,
+        temperature: Optional[float] = None,
+        stop: Optional[List[str]] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+    ) -> LLMResponse:
+        async with self._chat_request(
+            messages, max_tokens=max_tokens, temperature=temperature, stop=stop,
+            tools=tools, tool_choice=tool_choice,
+        ) as (client, kwargs):
+            response = await client.chat.completions.create(**kwargs)
 
         msg, usage, _finish, _choices_count = self._extract_response(response)
         _reasoning_content, _reasoning_tokens = self._extract_reasoning(msg, usage)
