@@ -56,6 +56,8 @@ def test_bedrock_profile_signs_the_pinned_sdk_request(tmp_path, monkeypatch) -> 
     pytest.importorskip("botocore")
     from hy_memory.agent.llm_provider import LLMProvider
 
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
     monkeypatch.setenv("AWS_SESSION_TOKEN", "test-session")

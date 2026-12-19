@@ -64,6 +64,10 @@
 Invoke 支持能识别出 Claude 或 Nova 的模型 ID 和 ARN。无法判断模型系列的配置文件请使用 Converse。
 Runtime GPT-OSS 仅在前置 `<reasoning>` 区块闭合时分离推理内容，截断时保留原文。
 工具和内联图片需选用支持相应输入的模型。
+
+本地可运行 `uv run --extra bedrock pytest tests/test_bedrock*.py` 验证请求和签名。
+测试使用模拟凭据和本地响应，无需配置 AWS 账户。
+
 Responses 调用使用 `store=false`。使用 `LLMProvider.complete_messages` 获取完整答复，
 或逐块读取 `LLMProvider.stream_messages`，后者不会自动重放部分返回的请求。
 

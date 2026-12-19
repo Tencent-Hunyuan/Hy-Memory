@@ -23,6 +23,8 @@ async def test_bedrock(monkeypatch, provider, service, url, model, key):
     monkeypatch.setenv("MEMORY_LLM_PROVIDER", provider)
     monkeypatch.setenv("AWS_REGION", "us-west-2")
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", key)
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
     monkeypatch.setenv("AWS_SESSION_TOKEN", "test-session")
