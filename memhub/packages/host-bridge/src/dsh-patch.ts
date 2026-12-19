@@ -24,6 +24,15 @@
  *
  * So the managed row is written as a text block between sentinels and removed
  * by the same sentinels. Every byte outside them is never read as YAML at all.
+ *
+ * Reading the block back still has to meet Harness half way: the host rewrites
+ * the whole file when it loads it, so the block returns in a different but
+ * equivalent spelling. Long values fold across lines (a line break inside a
+ * plain or quoted scalar reads as a single space), and a sequence comes back
+ * either as a flow list wrapped past the line width or as block items. The
+ * reader below collects by shape rather than by line, so a reflowed block
+ * reads back as the exact server that was installed — which is what the
+ * install hash is compared against.
  */
 
 export interface DshServer {
@@ -81,13 +90,15 @@ export function readDshServer(raw: string): DshServer | null {
   const lines = raw.split("\n");
   const block = findBlock(lines);
   if (block === null) return null;
-  const body = lines.slice(block.start + 1, block.end);
-  const command = scalarAfter(body, "command");
+  const config = configBody(lines.slice(block.start + 1, block.end));
+  if (config === null) return null;
+  const found = fieldsAt(config);
+  const command = scalarField(found, "command");
   if (command === null) return null;
   return {
     command,
-    args: flowSequence(body, "args"),
-    env: mapping(body, "env"),
+    args: sequenceField(found, "args"),
+    env: mappingField(found, "env"),
   };
 }
 
@@ -178,18 +189,98 @@ function unquote(raw: string): string {
   return raw;
 }
 
-function scalarAfter(body: string[], key: string): string | null {
-  const pattern = new RegExp(`^\\s*${key}:\\s*(.+)$`);
-  for (const line of body) {
-    const match = pattern.exec(line);
-    if (match) return unquote(match[1].trim());
+/** The children of the block's `config:` mapping, indentation read off the file. */
+function configBody(body: string[]): string[] | null {
+  const at = body.findIndex((line) => /^\s*config\s*:\s*$/.test(line));
+  if (at === -1) return null;
+  const indent = (/^\s*/.exec(body[at])?.[0] ?? "").length;
+  const collected: string[] = [];
+  for (const line of body.slice(at + 1)) {
+    if (line.trim() === "") continue;
+    const own = (/^\s*/.exec(line)?.[0] ?? "").length;
+    if (own <= indent) break;
+    collected.push(line);
   }
-  return null;
+  return collected;
 }
 
-function flowSequence(body: string[], key: string): string[] {
-  const raw = scalarAfter(body, key);
-  if (raw === null || !raw.startsWith("[") || !raw.endsWith("]")) return [];
+/** Field name to collected lines: keys at one indent, everything deeper either
+ * a sequence item, a nested `env:` pair, or a folded continuation of whatever
+ * came above it.
+ */
+function fieldsAt(lines: string[]): Map<string, string[]> {
+  const collected = new Map<string, string[]>();
+  let indent: number | null = null;
+  let current: string[] | null = null;
+  for (const line of lines) {
+    if (line.trim() === "") continue;
+    const lineIndent = (/^\s*/.exec(line)?.[0] ?? "").length;
+    if (indent === null) indent = lineIndent;
+    const deeper = line.trim();
+    if (lineIndent === indent) {
+      const match = /^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+      if (match) {
+        current = [];
+        collected.set(match[1], current);
+        if (match[2] !== "") current.push(match[2]);
+        continue;
+      }
+    }
+    if (current === null) continue;
+    if (deeper.startsWith("- ")) {
+      current.push(deeper.slice(2).trim());
+      continue;
+    }
+    // A pair of the `env:` mapping below. A folded continuation whose text
+    // happens to contain a colon lands here too; a scalar field's entries are
+    // joined back together before unquoting, so the value still round-trips.
+    if (/^[A-Za-z0-9_-]+\s*:\s+/.test(deeper)) {
+      current.push(deeper);
+      continue;
+    }
+    // Not a key and not a sequence item: a folded continuation of the scalar
+    // above, which YAML joins with a single space. (A continuation that starts
+    // with "- " is mistaken for an item and loses the dash; that reads back as
+    // a mismatch and a relink rather than as a wrong server.)
+    if (current.length === 0) current.push(deeper);
+    else
+      current[current.length - 1] = `${current[current.length - 1]} ${deeper}`;
+  }
+  return collected;
+}
+
+function scalarField(found: Map<string, string[]>, key: string): string | null {
+  const entries = found.get(key);
+  if (entries === undefined || entries.length === 0) return null;
+  return unquote(entries.join(" ").trim());
+}
+
+function sequenceField(found: Map<string, string[]>, key: string): string[] {
+  const entries = found.get(key);
+  if (entries === undefined || entries.length === 0) return [];
+  const joined = entries.join(" ").trim();
+  // A flow sequence, wrapped or not, was collected into entries whose join
+  // restores the original bracket pair; block items stay separate entries.
+  if (joined.startsWith("[")) {
+    if (!joined.endsWith("]")) return [];
+    return splitFlow(joined);
+  }
+  return entries.map((entry) => unquote(entry.trim()));
+}
+
+function mappingField(
+  found: Map<string, string[]>,
+  key: string,
+): Record<string, string> {
+  const collected: Record<string, string> = {};
+  for (const pair of found.get(key) ?? []) {
+    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(pair);
+    if (match) collected[match[1]] = unquote(match[2].trim());
+  }
+  return collected;
+}
+
+function splitFlow(raw: string): string[] {
   const inner = raw.slice(1, -1).trim();
   if (inner === "") return [];
   const values: string[] = [];
@@ -218,21 +309,4 @@ function flowSequence(body: string[], key: string): string[] {
   }
   values.push(current);
   return values.map((value) => unquote(value.trim()));
-}
-
-function mapping(body: string[], key: string): Record<string, string> {
-  const at = body.findIndex((line) =>
-    new RegExp(`^\\s*${key}:\\s*$`).test(line),
-  );
-  if (at === -1) return {};
-  const indent = (/^\s*/.exec(body[at])?.[0] ?? "").length;
-  const collected: Record<string, string> = {};
-  for (const line of body.slice(at + 1)) {
-    if (line.trim() === "") continue;
-    const own = (/^\s*/.exec(line)?.[0] ?? "").length;
-    if (own <= indent) break;
-    const match = /^\s*([^\s:]+):\s*(.*)$/.exec(line);
-    if (match) collected[match[1]] = unquote(match[2].trim());
-  }
-  return collected;
 }
