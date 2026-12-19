@@ -41,16 +41,18 @@ class Route:
             raise ValueError("Enter a Bedrock model ID")
         if mantle and self.api in {"invoke", "converse"}:
             raise ValueError("InvokeModel and Converse require Bedrock Runtime")
-        self.nova = self.api == "invoke" and "amazon.nova-" in self.model
-        if (
-            self.api == "invoke"
-            and not self.nova
-            and "anthropic." not in self.model
-            and not self.model.startswith("arn:")
-        ):
-            raise ValueError(
-                "Invoke accepts Claude or Nova. Use Converse for other model families."
+        self.nova = False
+        if self.api == "invoke":
+            target = re.fullmatch(
+                r"(?:arn:[^:]+:bedrock:[^:]+:\d*:(?:foundation-model|inference-profile)/)?"
+                r"(?:[a-z-]+\.)?(anthropic\.claude|amazon\.nova)-[\w.:-]+",
+                self.model,
             )
+            if not target:
+                raise ValueError(
+                    "Invoke requires a Claude or Nova ID. Use Converse for opaque profiles."
+                )
+            self.nova = target[1] == "amazon.nova"
 
     def url(self, stream: bool) -> str:
         if self.api == "messages":
@@ -129,7 +131,9 @@ class Route:
                     message = choice.get("message") or {}
                     text = message.get("content")
                     if isinstance(text, str) and text.lstrip().startswith("<reasoning>"):
-                        prefix, _, answer = text.partition("</reasoning>")
+                        prefix, closed, answer = text.partition("</reasoning>")
+                        if not closed:
+                            continue
                         message.setdefault(
                             "reasoning_content", prefix.split("<reasoning>", 1)[1].strip()
                         )
@@ -525,4 +529,7 @@ class Stream:
     def end(self) -> bytes:
         if not self.finished:
             raise ValueError("Bedrock stream ended before its final event")
-        return self._chunk({}, _finish(self.reason, bool(self.calls))) + b"data: [DONE]\n\n"
+        pending = self._chunk({"content": self.prefix}) if self.prefix else b""
+        return (
+            pending + self._chunk({}, _finish(self.reason, bool(self.calls))) + b"data: [DONE]\n\n"
+        )

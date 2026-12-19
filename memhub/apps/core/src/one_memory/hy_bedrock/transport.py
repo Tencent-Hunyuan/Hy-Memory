@@ -40,13 +40,12 @@ def _prepare(
         stream = bool(original.get("stream"))
         passthrough = request.url.path.endswith("/responses")
         if passthrough:
-            url = str(request.url)
+            route = Route(base, "responses/" + route.model)
             payload = {**original, "model": route.model, "store": False}
-            headers = Route(base, "responses/" + route.model).headers(token, stream)
         else:
-            url = route.url(stream)
             payload = route.payload(original)
-            headers = route.headers(token, stream)
+        url = route.url(stream)
+        headers = route.headers(token, stream)
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
 
     headers["Accept-Encoding"] = "identity"

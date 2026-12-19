@@ -108,6 +108,12 @@ def test_arn_and_api_selection():
     )
     with pytest.raises(ValueError):
         Route(MANTLE, "invoke/anthropic.claude-haiku-4-5")
+    with pytest.raises(ValueError, match="Claude or Nova"):
+        Route(RUNTIME, "invoke/" + profile)
+    with pytest.raises(ValueError, match="Claude or Nova"):
+        Route(RUNTIME, "invoke/" + profile.replace("my-profile", "us.openai.gpt-oss-20b"))
+    nova = Route(RUNTIME, "invoke/" + profile.replace("my-profile", "us.amazon.nova-lite-v1"))
+    assert nova.payload({"messages": []})["schemaVersion"] == "messages-v1"
     for host in [
         "http://example.org",
         RUNTIME.replace(".amazonaws.com", ".amazonaws.com.evil.test"),
@@ -223,3 +229,19 @@ def test_runtime_gpt_oss_reasoning_never_enters_the_answer():
         event = {"choices": [{"delta": {"content": text}}]}
         chunks.extend(decoder.feed(f"data: {json.dumps(event)}\n\n".encode()))
     assert b"fixture" not in b"".join(chunks) and b"answer" in b"".join(chunks)
+
+
+def test_token_limit_preserves_incomplete_reasoning_block():
+    route = Route(RUNTIME, "chat/openai.gpt-oss-20b-1:0")
+    partial = "<reasoning>partial"
+    reply = route.completion({"choices": [{"message": {"content": partial}}]})
+    assert reply["choices"][0]["message"] == {"content": partial}
+    decoder = Stream(route)
+    output = []
+    for text in ["<reas", "oning>partial"]:
+        event = {"choices": [{"delta": {"content": text}}]}
+        output.extend(decoder.feed(f"data: {json.dumps(event)}\n\n".encode()))
+    output.extend(decoder.feed(b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'))
+    output.append(decoder.end())
+    assert b"".join(output).count(partial.encode()) == 1
+    assert b'"finish_reason": "length"' in output[-1]

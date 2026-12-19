@@ -55,7 +55,9 @@ memhub status
 两种服务均使用 `provider_kind=bedrock`，只接受对应区域的官方 HTTPS 端点。
 
 在模型名称前加接口前缀即可使用其他接口，地址栏仍使用上面的 Base URL。
-下表使用 `us-east-1`。Invoke 支持 Claude 和 Nova。选择模型时请确认所在区域、
+下表使用 `us-east-1`。Invoke 需要能识别出 Claude 或 Nova 的模型 ID 或 ARN。
+无法判断模型系列的配置文件请使用 Converse。Mantle 的 Responses 接口会为托管 GPT 模型选择
+`/openai/v1/responses`。选择模型时请确认所在区域、
 接口与模型功能匹配。连接测试会区分按提示生成 JSON 和服务端强制 JSON Schema。
 
 | 服务 | API | 模型配置 |

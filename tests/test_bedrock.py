@@ -61,6 +61,27 @@ async def test_bedrock(monkeypatch, provider, service, url, model, key):
         assert request.headers["x-amz-security-token"] == "test-session"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["", "responses/"])
+async def test_mantle_hosted_responses_use_openai_path(prefix):
+    from hy_bedrock.transport import AsyncBedrockTransport
+
+    base = "https://bedrock-mantle.us-east-1.api.aws/v1"
+
+    def handle(request):
+        assert request.url.path == "/openai/v1/responses"
+        assert json.loads(request.content) == {"model": "openai.gpt-5.4", "input": "hi", "store": False}
+        return httpx.Response(200, json={"output": []})
+
+    adapter = AsyncBedrockTransport(base, iam=False, inner=httpx.MockTransport(handle))
+    async with httpx.AsyncClient(transport=adapter) as client:
+        response = await client.post(
+            f"{base}/responses", headers={"Authorization": "Bearer fixture"},
+            json={"model": prefix + "openai.gpt-5.4", "input": "hi", "store": True},
+        )
+        assert response.json() == {"output": []}
+
+
 def test_bedrock_refuses_mismatched_or_untrusted_hosts():
     for url in ("https://example.com/v1", "https://bedrock-mantle.us-east-1.api.aws/v1"):
         with pytest.raises(ValueError, match="regional AWS"):

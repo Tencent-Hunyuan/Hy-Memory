@@ -44,7 +44,9 @@
 
 先安装 `hy-memory[bedrock]`。SDK 使用可选的 [Botocore](https://github.com/boto/botocore)
 （Apache-2.0）进行 SigV4 签名和解析 AWS 事件流。选择 `bedrock` 或 `bedrock_mantle`，
-并在 `MEMORY_LLM_MODEL` 中填写接口和完整模型 ID。下表使用 `us-east-1`。
+并删除示例中原有的 `MEMORY_LLM_MODEL`、`MEMORY_LLM_API_KEY` 和 `MEMORY_LLM_BASE_URL`。
+不设置模型时，SDK 会按服务选择 GPT-OSS 的默认模型。要指定其他模型或接口，
+请将 `MEMORY_LLM_MODEL` 设置为下表中的模型配置。下表使用 `us-east-1`。
 
 | 服务 | API | 模型配置 |
 | --- | --- | --- |
@@ -59,7 +61,9 @@
 
 使用 Chat Completions 或 Responses 发送图片时，Runtime 可选 `us.openai.gpt-5.4`，Mantle 可选 `openai.gpt-5.4`。模型名仍需保留接口前缀。Mantle 会为 GPT-5 和 GPT-6 自动选择 `/openai/v1`，GPT-OSS 使用 `/v1` 且只接受文本。
 
-Invoke 支持 Claude 和 Nova 的原生请求格式。工具和内联图片需选用支持相应输入的模型。
+Invoke 支持能识别出 Claude 或 Nova 的模型 ID 和 ARN。无法判断模型系列的配置文件请使用 Converse。
+Runtime GPT-OSS 仅在前置 `<reasoning>` 区块闭合时分离推理内容，截断时保留原文。
+工具和内联图片需选用支持相应输入的模型。
 Responses 调用使用 `store=false`。使用 `LLMProvider.complete_messages` 获取完整答复，
 或逐块读取 `LLMProvider.stream_messages`，后者不会自动重放部分返回的请求。
 
