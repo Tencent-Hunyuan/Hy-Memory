@@ -8,6 +8,7 @@
 |------|------|------|
 | `hermes/` | Hermes 原生 memory provider（标准库 HTTP 客户端，独立服务） | [安装说明](hermes/README.md) |
 | `openclaw/` | OpenClaw 记忆插件（TypeScript，拉起 Python `hy_memory.server`） | npm: `openclaw-hy-memory` |
+| [`obsidian/`](obsidian/README.md) | Obsidian 桌面插件，通过本机 MemHub 搜索记忆、插入引用和保存选区 | [本地构建与安装](obsidian/README.md) |
 | `hook/` | Claude Code 等 hook 集成（预留） | — |
 | `mcp/` | MCP Server 集成（预留） | — |
 

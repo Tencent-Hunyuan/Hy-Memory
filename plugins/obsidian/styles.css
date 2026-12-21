@@ -1,0 +1,153 @@
+.hm-panel { container: hy-memory / inline-size; }
+.hm-panel, .hm-dialog {
+  --hm-line: var(--background-modifier-border);
+  --hm-accent: var(--text-accent);
+  --hm-tint: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+  --hm-small: var(--font-ui-small, 13px);
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium, 14px);
+  line-height: 1.55;
+}
+.workspace-leaf-content .view-content.hm-panel {
+  padding: 16px 14px 24px;
+  overflow: auto;
+}
+.hm-panel.hm-inline {
+  padding: 14px 16px;
+  margin: 10px 0;
+  border: 1px solid var(--hm-line);
+  border-radius: 12px;
+  background: var(--background-primary);
+}
+.hm-bar, .hm-form, .hm-scenes, .hm-actions, .hm-pager, .hm-icon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hm-name {
+  white-space: nowrap;
+  font-size: 1.06em;
+  letter-spacing: -.025em;
+  margin-right: 1px;
+}
+.hm-icon { justify-content: center; color: inherit; }
+.hm-icon svg { width: 17px; height: 17px; }
+.hm-bar > .hm-icon:first-child { color: var(--hm-accent); }
+.hm-bar > .hm-icon:first-child svg { width: 21px; height: 21px; }
+.hm-local, .hm-chip {
+  font-size: .8em;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--hm-accent);
+  background-color: var(--hm-tint);
+  white-space: nowrap;
+}
+.hm-local { color: var(--text-muted); background: var(--background-modifier-hover); margin-right: auto; }
+.hm-panel button.hm-tool, .hm-panel button.hm-small, .hm-panel .hm-scenes button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  padding: 5px 7px;
+  font-size: var(--hm-small);
+  line-height: 1.4;
+  height: auto;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.hm-panel button.hm-tool:hover, .hm-panel button.hm-small:hover, .hm-panel .hm-scenes button:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.hm-panel .hm-button:focus-visible, .hm-panel .hm-submit:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+.hm-form { margin: 17px 0 10px; gap: 6px; }
+.hm-panel input.hm-search {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  font-size: inherit;
+  border: 1px solid var(--hm-line);
+  border-radius: 8px;
+  background-color: var(--background-primary);
+}
+.hm-panel button.hm-submit {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  cursor: pointer;
+  box-shadow: none;
+  border-radius: 8px;
+  height: 36px;
+  width: 38px;
+}
+.hm-panel button.hm-submit:hover { background: var(--interactive-accent-hover); }
+.hm-scenes { gap: 3px; padding: 3px; background: var(--background-modifier-hover); border-radius: 9px; }
+.hm-scenes button.hm-button { flex: 1; min-width: 0; justify-content: center; padding-inline: 3px; }
+.hm-scenes button.hm-button[aria-pressed="true"] {
+  color: var(--text-normal);
+  background: var(--background-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .09);
+}
+.hm-panel .hm-message {
+  padding: 21px 0 15px;
+  overflow-wrap: anywhere;
+}
+.hm-message p { margin: 7px 0 15px; color: var(--text-muted); font-size: var(--hm-small); }
+.hm-message .hm-help { display: inline-block; margin: 8px 10px; font-size: var(--hm-small); }
+.hm-keyword { font-size: 1.05em; font-weight: 600; margin-top: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hm-inline .hm-message { padding: 0; }
+.hm-summary { margin: 9px 0 5px; }
+.hm-count { flex: 1; }
+.hm-count, .hm-muted, .hm-consent, .hm-meta, .hm-tags, .hm-state {
+  color: var(--text-muted);
+  font-size: var(--hm-small);
+}
+.hm-consent { margin: 13px 1px; }
+.hm-card {
+  border: 1px solid var(--hm-line);
+  border-radius: 10px;
+  padding: 12px 13px 7px;
+  margin-bottom: 10px;
+  background: var(--background-primary);
+}
+.hm-card .hm-chip { font-size: .94em; }
+.hm-working { color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 10%, transparent); }
+.hm-coding { color: var(--color-cyan); background: color-mix(in srgb, var(--color-cyan) 10%, transparent); }
+.hm-date { margin-left: auto; white-space: nowrap; font-size: .9em; }
+.hm-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.hm-content, .hm-tags { margin: 9px 0 5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.hm-content { line-height: 1.7; }
+.hm-content.hm-folded { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.hm-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; gap: 5px; }
+.hm-panel .hm-actions .hm-insert { color: var(--hm-accent); }
+.hm-pager { justify-content: space-between; margin-top: 13px; }
+.hm-panel .hm-pager button:disabled { opacity: .5; }
+.hm-dialog textarea.hm-note {
+  width: 100%;
+  min-height: 160px;
+  max-height: 50vh;
+  font: inherit;
+  resize: vertical;
+}
+.hm-dialog .hm-muted { text-align: right; }
+.hm-dialog .hm-over { color: var(--text-error); }
+.hm-dialog .hm-warning { color: var(--text-muted); font-size: var(--hm-small); }
+.hm-dialog .hm-actions { gap: 12px; }
+.hm-dialog .hm-button[hidden] { display: none; }
+.hm-dialog .hm-state { color: var(--text-normal); }
+
+@container hy-memory (max-width: 250px) {
+  .hm-bar { gap: 5px; }
+  .hm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hm-local { display: none; }
+  .hm-panel button.hm-tool { padding-inline: 5px; }
+  .hm-card { padding-inline: 9px; }
+  .hm-panel .hm-scenes button { font-size: 12px; padding-inline: 2px; }
+  .hm-panel .hm-actions .hm-button { padding-inline: 4px; }
+}
