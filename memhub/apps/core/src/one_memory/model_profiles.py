@@ -76,7 +76,9 @@ class ModelProfileInput(BaseModel):
     timeout_seconds: int = Field(default=240, ge=1, le=600)
     max_concurrency: int = Field(default=4, ge=1, le=32)
     context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
-    disable_thinking: bool = True
+    disable_thinking: bool = Field(
+        default_factory=lambda data: data["provider_kind"] is not ProviderKind.BEDROCK
+    )
     output_token_parameter: OutputTokenParameter = Field(
         default_factory=lambda data: (
             "max_completion_tokens"
@@ -104,6 +106,8 @@ class ModelProfileInput(BaseModel):
         validate_model_base_url(base_url)
         if self.provider_kind is ProviderKind.BEDROCK:
             bedrock_endpoint(base_url, self.model)
+            if self.disable_thinking:
+                raise ValueError("Bedrock has no universal thinking-off setting")
         (
             embedding_provider_kind,
             embedding_model,
@@ -642,7 +646,18 @@ class ModelProfileStore:
         current = self.require(profile_id, secrets)
         base_url = patch.base_url if patch.base_url is not None else current.base_url
         if current.provider_kind is ProviderKind.BEDROCK:
-            bedrock_endpoint(base_url, patch.model or current.model)
+            route = bedrock_endpoint(base_url, patch.model or current.model)
+            if patch.disable_thinking:
+                raise ValueError("Bedrock has no universal thinking-off setting")
+            if (
+                current.has_configured_api_key
+                and route.origin != bedrock_endpoint(current.base_url, current.model).origin
+                and patch.api_key is None
+                and not patch.clear_api_key
+            ):
+                raise ValueError("Replace or explicitly clear the key when changing Bedrock hosts")
+            if route.base == (current.base_url or "").rstrip("/"):
+                base_url = current.base_url
         if current.provider_kind is ProviderKind.HY_DEFAULT and patch.base_url is not None:
             raise ValueError("HY default endpoint is managed by the product")
         if current.provider_kind is not ProviderKind.HY_DEFAULT and base_url:
@@ -1196,6 +1211,14 @@ class ModelProfileStore:
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )
+
+
+def use_answer_schema(profile: ModelProfile) -> bool:
+    """Apply the current route policy even for profiles probed by older versions."""
+    return profile.capabilities.structured_output and (
+        profile.provider_kind is not ProviderKind.BEDROCK
+        or not bedrock_endpoint(profile.base_url, profile.model).prompted_json
+    )
 
 
 def disable_thinking_params(

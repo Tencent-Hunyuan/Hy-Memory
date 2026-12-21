@@ -76,13 +76,19 @@ memhub status
 如需使用 AWS 凭据链与 SigV4，在源码的 `apps/core` 中运行 `uv sync --extra bedrock`，
 设置 AWS 配置文件、环境凭据或角色，在新建配置时将 API Key 留空。Core 会为每次请求签名。
 已保存的 API 密钥优先使用。不要把 IAM 访问密钥对填入 API Key。
+修改已保存的 Bedrock 地址时，仅增减末尾的斜杠会保留原密钥。
+更换区域或服务时，请为新地址填写密钥。如需改用 SigV4，可新建一个无密钥的配置。
 可选的 [Botocore](https://github.com/boto/botocore) 依赖使用 Apache-2.0 许可证。
 
-预设使用 `max_completion_tokens`，默认不发送 `reasoning_effort: none`。
+预设使用 `max_completion_tokens`。各模型的推理控制方式不同，Bedrock 配置不提供统一的“关闭思考模式”开关。
+Mantle 在 `/v1/models` 查询模型。Runtime 的 GPT-OSS 请选择 Chat Completions。
 Runtime 不提供[模型列表](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html)，测试连接
 会直接调用生成接口，可能产生费用。向量模型仍可使用内置的本地模型。
 Runtime 的 GPT-OSS 模型可能在 JSON 前返回 `<reasoning>` 区块。Core 会将它与正文分开，
 使连接测试和记忆提取都能读取最终的 JSON。
+GPT-OSS 和非 Chat 接口的连接测试使用提示词生成 JSON。记忆问答会要求模型返回
+`citations` 和 `answer`，并校验引用的记忆 ID。普通和流式问答均接受单个完整的 JSON 代码块。
+建议启用后用一条已知记忆测试问答，同时核对回答内容和引用。
 
 ## 离线安装
 

@@ -52,6 +52,38 @@ def _create(store, secrets, *, parameter: str | None = None, name: str = "openai
     )
 
 
+def test_bedrock_settings_do_not_silently_change_identity_or_thinking(tmp_path):
+    secrets = InMemorySecretStore()
+    store = ModelProfileStore(tmp_path / "models.sqlite3")
+    data = dict(name="test", provider_kind="bedrock", model="openai.gpt-oss-20b-1:0")
+    with pytest.raises(ValidationError, match="thinking"):
+        ModelProfileInput.model_validate({**data, "disable_thinking": True})
+    p = store.create(ModelProfileInput.model_validate({**data, "api_key": "fixture"}), secrets)
+    assert not p.disable_thinking
+    assert p.base_url
+    stale = p.model_copy(
+        update={"capabilities": p.capabilities.model_copy(update={"structured_output": True})}
+    )
+    for request in (_sdk_answer_request, _answer_request):
+        assert "response_format" not in request(stale, "fixture", "test", ())[-1]
+
+    def change(**kwargs):
+        return store.update(
+            p.profile_id, ModelProfilePatch(expected_revision=p.revision, **kwargs), secrets
+        )
+
+    with pytest.raises(ValueError, match="thinking"):
+        change(disable_thinking=True)
+    assert change(base_url=p.base_url + "/").revision == p.revision
+    assert store.resolve_snapshot_secret(p.profile_id, p.revision, secrets) == "fixture"
+    other = p.base_url.replace("us-west-2", "us-east-1")
+    with pytest.raises(ValueError, match="explicitly clear"):
+        change(base_url=other)
+    p = change(base_url=other, api_key=SecretStr("new-key"))
+    assert store.resolve_snapshot_secret(p.profile_id, p.revision, secrets) == "new-key"
+    assert not change(clear_api_key=True).has_configured_api_key
+
+
 def test_bedrock_profile_signs_the_pinned_sdk_request(tmp_path, monkeypatch) -> None:
     pytest.importorskip("botocore")
     from hy_memory.agent.llm_provider import LLMProvider

@@ -232,9 +232,7 @@ class ModelProber:
                 )
             # 网关没有列表接口时，这一步没有验证过任何东西，
             # 模型可用性只能由后面的生成调用来证明。
-            # Only Chat Completions forwards OpenAI's response_format.
-            # On other APIs the SDK asks for JSON in the prompt.
-            schema_refused = route is not None and route.api != "chat"
+            schema_refused = route is not None and route.prompted_json
             structured = await self._request_stage(
                 client,
                 "structured_output",
@@ -265,6 +263,7 @@ class ModelProber:
                     "structured_output",
                     *_structured_request(profile, secret, force_plain=True),
                     require_structured_json=True,
+                    allow_json_fence=route is not None,
                 )
             # Embedding is probed even when structured output fails: recall and
             # the graph store both depend on it, and the graph needs the real

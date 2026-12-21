@@ -186,6 +186,7 @@ def test_bedrock_generation_and_separate_embedding(
         body = json.loads(request.content)
         assert body["model"] == model
         assert body["max_completion_tokens"] == 256
+        assert "response_format" not in body
         assert "max_tokens" not in body and "reasoning_effort" not in body
         prefix = "<reasoning>fixture</reasoning>\n" if service == "bedrock" else ""
         return httpx.Response(
@@ -212,6 +213,7 @@ def test_bedrock_generation_and_separate_embedding(
     result = asyncio.run(prober.probe(profile.profile_id))
     expected = ProbeCode.MODEL_LIST_UNSUPPORTED if service == "bedrock" else ProbeCode.OK
     assert result.stages[0].code is expected
+    assert not result.capabilities.structured_output
     assert result.capabilities.model_available
     assert result.capabilities.embedding_available
     assert store.activate(profile.profile_id, secrets).is_active

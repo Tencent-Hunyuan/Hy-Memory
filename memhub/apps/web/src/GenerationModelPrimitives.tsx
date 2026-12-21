@@ -329,22 +329,24 @@ export function GenerationTechnicalFields({
       <small className="generation-runtime-note">
         {text("留空使用 Core 默认值。")}
       </small>
-      <label className="generation-thinking">
-        <input
-          name="disable-thinking"
-          type="checkbox"
-          checked={values.disable_thinking}
-          disabled={disabled}
-          onChange={(event) =>
-            onChange({ disable_thinking: event.target.checked })
-          }
-        />
-        {text("关闭思考模式")}
-      </label>
+      {values.provider_kind !== "bedrock" && (
+        <label className="generation-thinking">
+          <input
+            name="disable-thinking"
+            type="checkbox"
+            checked={values.disable_thinking}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange({ disable_thinking: event.target.checked })
+            }
+          />
+          {text("关闭思考模式")}
+        </label>
+      )}
     </>
   );
 }
 
-function endpointKey(value: string): string {
+export function endpointKey(value: string): string {
   return value.trim().replace(/\/+$/, "").toLowerCase();
 }

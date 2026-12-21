@@ -345,6 +345,27 @@ describe("ModelSettings", () => {
     expect(probeProfile).not.toHaveBeenCalled();
   });
 
+  it("keeps a saved Bedrock key on a trailing slash and requires replacement on region change", async () => {
+    const base = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1";
+    profiles = [{ ...profile, provider_kind: "bedrock", base_url: base }];
+    update.mockResolvedValue(profiles[0]);
+    const user = userEvent.setup();
+    render(<ModelSettings />);
+    await user.click(screen.getByRole("button", { name: "编辑配置" }));
+    expect(screen.queryByLabelText("关闭思考模式")).toBeNull();
+    const field = screen.getByLabelText("Base URL");
+    fireEvent.change(field, {
+      target: { value: base.replace("east-1", "west-2") },
+    });
+    expect(screen.getByLabelText(/^API Key/)).toHaveProperty("required", true);
+    fireEvent.change(field, { target: { value: base + "/" } });
+    expect(screen.getByLabelText(/^API Key/)).toHaveProperty("required", false);
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(update).toHaveBeenCalledExactlyOnceWith(profile.profile_id, {
+      expected_revision: 1,
+    });
+  });
+
   it("edits an existing custom profile without creating another UUID or refilling the stored key", async () => {
     update.mockResolvedValue(profile);
     render(<ModelSettings />);

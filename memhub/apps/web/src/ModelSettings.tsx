@@ -19,6 +19,7 @@ import {
 } from "react";
 import { EmbeddingSwitchConfirmDialog } from "./EmbeddingSwitchExperience";
 import {
+  endpointKey,
   type GenerationModelValues,
   GenerationTechnicalDisclosure,
   GenerationTechnicalFields,
@@ -162,10 +163,6 @@ function probeFieldErrors(
       text("embedding") ?? FIELD_PROBE_TEXT.embedding_unavailable;
   }
   return errors;
-}
-
-function endpointKey(value: string): string {
-  return value.trim().replace(/\/+$/, "").toLowerCase();
 }
 
 function validEndpoint(value: string): boolean {
@@ -434,13 +431,11 @@ export function ModelSettings({
     !!editing &&
     (provider !== editing.provider_kind ||
       endpointKey(baseUrl) !== endpointKey(editing.base_url ?? ""));
+  const hasKey = editing?.has_configured_api_key ?? editing?.has_api_key;
   const keyRequired =
-    selected.keyRequired &&
-    !(
-      editing &&
-      (editing.has_configured_api_key ?? editing.has_api_key) &&
-      !endpointMoved
-    );
+    provider === "bedrock"
+      ? Boolean(editing?.provider_kind === "bedrock" && hasKey && endpointMoved)
+      : selected.keyRequired && !(hasKey && !endpointMoved);
   const suggestedName = (nextModel: string, nextProvider = provider) =>
     nextModel.trim()
       ? `${providerLabel(nextProvider)} · ${nextModel.trim()}`.slice(0, 128)
@@ -799,7 +794,7 @@ export function ModelSettings({
       name: name.trim() || suggestedName(model),
       provider_kind: provider,
       model,
-      disable_thinking: disableThinking,
+      disable_thinking: provider !== "bedrock" && disableThinking,
       ...(provider === "bedrock"
         ? { output_token_parameter: "max_completion_tokens" }
         : {}),
@@ -835,10 +830,12 @@ export function ModelSettings({
         if (focusSection !== "embedding") {
           if (input.name !== editing.name) patch.name = input.name;
           if (input.model !== editing.model) patch.model = input.model;
-          if (input.base_url !== editing.base_url) {
+          if (
+            provider === "bedrock"
+              ? endpointMoved
+              : input.base_url !== editing.base_url
+          ) {
             patch.base_url = input.base_url;
-            if (provider === "bedrock" && !apiKey && editing.has_api_key)
-              patch.clear_api_key = true;
           }
           if (input.disable_thinking !== editing.disable_thinking)
             patch.disable_thinking = input.disable_thinking;
