@@ -169,6 +169,8 @@ def _serialize_tool_calls(tool_calls_raw) -> Optional[List[Dict[str, Any]]]:
                     "arguments": getattr(fn, "arguments", "") if fn else "",
                 },
             })
+            if getattr(tc, "bedrock_replay", None):
+                result[-1]["bedrock_replay"] = tc.bedrock_replay
         except Exception as e:
             logger.warning(f"[llm] failed to serialize tool_call: {e}")
     return result or None
@@ -201,6 +203,8 @@ class LLMResponse:
     #   [{"id": "...", "type": "function", "function": {"name": "...", "arguments": "<json str>"}}]
     # 调用方应使用 tools.base.parse_tool_calls_from_json 解析
     tool_calls: Optional[List[Dict[str, Any]]] = None
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass
@@ -496,6 +500,12 @@ class LLMProvider:
             raise ImportError("openai is required. Install with: pip install openai")
 
         api_key, base_url = self._resolve_endpoint()
+        if self.config.llm.provider not in ("bedrock", "bedrock_mantle") and any(
+            "bedrock_replay" in call
+            for message in messages
+            for call in message.get("tool_calls") or []
+        ):
+            raise ValueError("Cannot forward signed Bedrock history to another provider")
         # complete()/complete_messages() already own the retry loop. Disable the
         # OpenAI SDK's hidden retries so one configured attempt maps to one HTTP
         # request and the configured timeout is actually observable.
@@ -634,6 +644,7 @@ class LLMProvider:
 
         msg, usage, _finish, _choices_count = self._extract_response(response)
         _reasoning_content, _reasoning_tokens = self._extract_reasoning(msg, usage)
+        prompt_details = getattr(usage, "prompt_tokens_details", None)
 
         return LLMResponse(
             content=msg.content or "",
@@ -646,6 +657,8 @@ class LLMProvider:
             choices_count=_choices_count,
             reasoning_content=_reasoning_content,
             reasoning_tokens=_reasoning_tokens,
+            cached_tokens=getattr(prompt_details, "cached_tokens", 0) or 0,
+            cache_write_tokens=getattr(prompt_details, "cache_write_tokens", 0) or 0,
             tool_calls=_serialize_tool_calls(getattr(msg, "tool_calls", None)),
         )
 

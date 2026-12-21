@@ -65,11 +65,24 @@ Invoke 支持能识别出 Claude 或 Nova 的模型 ID 和 ARN。无法判断模
 Runtime GPT-OSS 仅在前置 `<reasoning>` 区块闭合时分离推理内容，截断时保留原文。
 工具和内联图片需选用支持相应输入的模型。
 
+Runtime 的 [GPT-OSS 20B](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-20b.html)
+不支持 Responses。使用 Mantle 时，SDK 会根据当前模型选择路径，两种 Base URL 均可使用。
+Responses 的输出上限至少为 16，不支持 `stop`。不符合要求时 SDK 会拒绝发送。
+Converse 和 Claude 的原生接口会转换采样参数、停止序列和 JSON Schema。
+具体支持范围取决于[模型和接口](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)。
+Nova Invoke 不支持该转换。Responses 的工具结果可以包含文本和内联图片，模型需支持对应输入。
+
 本地可运行 `uv run --extra bedrock pytest tests/test_bedrock*.py` 验证请求和签名。
 测试使用模拟凭据和本地响应，无需配置 AWS 账户。
 
 Responses 调用使用 `store=false`。使用 `LLMProvider.complete_messages` 获取完整答复，
 或逐块读取 `LLMProvider.stream_messages`，后者不会自动重放部分返回的请求。
+正文逐块返回。工具调用在整批参数、调用 ID 和结束原因验证通过后一起返回。
+请先检查 `finish_reason`，仅在 `tool_calls` 时处理工具，并将原始调用列表原样放入
+下一轮的 assistant 消息。若模型返回签名或加密推理，第一项中的 `bedrock_replay`
+包含续传所需的原始区块。请勿记录、展示或跨模型复用这些数据。
+完整答复的 `cached_tokens`、`cache_write_tokens` 和 `reasoning_tokens`
+分别表示缓存读取、写入和推理用量，已计入总量。单个 SSE 事件最大为 4 MiB。
 
 ```python
 async for chunk in provider.stream_messages([{"role": "user", "content": "你好"}]):

@@ -30,7 +30,9 @@ def _prepare(
 
     if request.method == "GET" and request.url.path.endswith("/models"):
         route = Route(base, "catalog")
-        url = str(request.url)
+        if route.service != "bedrock-mantle":
+            raise ValueError("Bedrock Runtime has no OpenAI model catalog")
+        url = f"{route.origin}/v1/models"
         data = b""
         headers = route.headers(token, False)
         stream = passthrough = True
@@ -40,6 +42,8 @@ def _prepare(
         stream = bool(original.get("stream"))
         passthrough = request.url.path.endswith("/responses")
         if passthrough:
+            if route.api not in {"chat", "responses"} or original["model"].startswith("chat/"):
+                raise ValueError("Conflicting Bedrock API and Responses endpoint")
             route = Route(base, "responses/" + route.model)
             payload = {**original, "model": route.model, "store": False}
         else:

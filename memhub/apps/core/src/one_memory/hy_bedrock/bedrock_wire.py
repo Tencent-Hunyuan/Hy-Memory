@@ -6,12 +6,13 @@ for every AWS API. Only the first, recognized API prefix is removed.
 
 from __future__ import annotations
 
-import base64
 import json
 import re
-from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
+
+from .stream import Stream as Stream
+from .stream import split_reasoning
 
 _APIS = {"invoke", "converse", "chat", "responses", "messages"}
 _REGION = r"[a-z]{2}(?:-[a-z0-9]+)+-\d+"
@@ -41,6 +42,8 @@ class Route:
             raise ValueError("Enter a Bedrock model ID")
         if mantle and self.api in {"invoke", "converse"}:
             raise ValueError("InvokeModel and Converse require Bedrock Runtime")
+        if runtime and self.api == "responses" and self.model.startswith("openai.gpt-oss-"):
+            raise ValueError("GPT-OSS requires Chat Completions on Bedrock Runtime")
         self.nova = False
         if self.api == "invoke":
             target = re.fullmatch(
@@ -65,10 +68,11 @@ class Route:
             return f"{self.origin}/model/{quote(self.model, safe='')}/{action}"
         base = self.base
         # Mantle uses /v1 for GPT-OSS and /openai/v1 for hosted GPT.
-        if self.service == "bedrock-mantle" and re.match(
-            r"^openai\.gpt-(?:[56](?:[.-]|$)|daybreak-)", self.model
-        ):
-            base = f"{self.origin}/openai/v1"
+        if self.service == "bedrock-mantle":
+            if self.model.startswith("openai.gpt-oss-"):
+                base = f"{self.origin}/v1"
+            elif re.match(r"^openai\.gpt-(?:[56](?:[.-]|$)|daybreak-)", self.model):
+                base = f"{self.origin}/openai/v1"
         return f"{base}/" + ("responses" if self.api == "responses" else "chat/completions")
 
     def headers(self, token: str | None, stream: bool) -> dict[str, str]:
@@ -89,7 +93,23 @@ class Route:
 
     def payload(self, chat: dict[str, Any]) -> dict[str, Any]:
         stream = bool(chat.get("stream"))
-        budget = chat.get("max_completion_tokens") or chat.get("max_tokens")
+        for message in chat["messages"]:
+            calls = message.get("tool_calls") or []
+            if calls:
+                _validate_calls(calls)
+                for index, call in enumerate(calls):
+                    state = call.get("bedrock_replay")
+                    if state and (
+                        index
+                        or self.api == "chat"
+                        or state["route"] != self.url(False) + "#" + self.model
+                    ):
+                        raise ValueError(
+                            "Cannot move Bedrock reasoning between models or endpoints"
+                        )
+        budget = chat.get("max_completion_tokens", chat.get("max_tokens"))
+        if budget is not None and budget < 1:
+            raise ValueError("Bedrock requires a positive token limit")
         if self.api == "chat":
             body = {**chat, "model": self.model}
             if budget:
@@ -99,12 +119,40 @@ class Route:
         if self.api == "responses":
             body = _responses(chat)
             body.update(model=self.model, stream=stream, store=False)
-            if budget:
-                body["max_output_tokens"] = max(16, budget)
+            if budget is not None:
+                if budget < 16:
+                    raise ValueError("Responses requires at least 16 output tokens")
+                body["max_output_tokens"] = budget
+            if chat.get("stop"):
+                raise ValueError("Responses does not support stop sequences")
+            for option in ("temperature", "top_p"):
+                if chat.get(option) is not None:
+                    body[option] = chat[option]
+            if chat.get("reasoning_effort"):
+                body["reasoning"] = {"effort": chat["reasoning_effort"]}
             return body
 
         converse = self.api == "converse" or self.nova
         body = _messages(chat, converse)
+        stops = chat.get("stop")
+        if isinstance(stops, str):
+            stops = [stops]
+        fmt = chat.get("response_format")
+        if fmt and fmt.get("type") != "text":
+            if fmt["type"] != "json_schema" or self.nova:
+                raise ValueError("Unsupported Bedrock response_format for the selected API")
+            schema = fmt["json_schema"]
+            if converse:
+                spec = {"name": schema["name"], "schema": json.dumps(schema["schema"])}
+                if schema.get("description"):
+                    spec["description"] = schema["description"]
+                body["outputConfig"] = {
+                    "textFormat": {"type": "json_schema", "structure": {"jsonSchema": spec}}
+                }
+            else:
+                body["output_config"] = {
+                    "format": {"type": "json_schema", "schema": schema["schema"]}
+                }
         if converse:
             if self.nova:
                 body["schemaVersion"] = "messages-v1"
@@ -112,12 +160,18 @@ class Route:
                 "maxTokens": budget,
                 "temperature": chat.get("temperature"),
                 "topP": chat.get("top_p"),
+                "stopSequences": stops,
             }
             limits = {k: v for k, v in params.items() if v is not None}
             if limits:
                 body["inferenceConfig"] = limits
         else:
             body["max_tokens"] = budget or 4096
+            for option in ("temperature", "top_p"):
+                if chat.get(option) is not None:
+                    body[option] = chat[option]
+            if stops:
+                body["stop_sequences"] = stops
             if self.api == "invoke":
                 body["anthropic_version"] = "bedrock-2023-05-31"
             else:
@@ -126,18 +180,17 @@ class Route:
 
     def completion(self, response: dict[str, Any]) -> dict[str, Any]:
         if self.api == "chat":
-            if self.service == "bedrock" and self.model.startswith("openai.gpt-oss-"):
-                for choice in response.get("choices", []):
-                    message = choice.get("message") or {}
-                    text = message.get("content")
-                    if isinstance(text, str) and text.lstrip().startswith("<reasoning>"):
-                        prefix, closed, answer = text.partition("</reasoning>")
-                        if not closed:
-                            continue
-                        message.setdefault(
-                            "reasoning_content", prefix.split("<reasoning>", 1)[1].strip()
-                        )
-                        message["content"] = answer.lstrip()
+            for choice in response.get("choices", []):
+                message = choice.get("message") or {}
+                chat_calls = message.get("tool_calls") or []
+                if chat_calls or choice.get("finish_reason"):
+                    choice["finish_reason"] = _finish(choice.get("finish_reason"), chat_calls)
+                text = message.get("content")
+                if self.tagged and isinstance(text, str):
+                    thoughts, answer = split_reasoning(text)
+                    if thoughts:
+                        message.setdefault("reasoning_content", "\n".join(thoughts))
+                        message["content"] = answer
             return response
         if self.api == "responses":
             parts = response.get("output") or []
@@ -165,8 +218,32 @@ class Route:
                 calls.append(_tool(call["toolUseId"], call["name"], json.dumps(call["input"])))
             elif part.get("text"):
                 texts.append(part["text"])
+        if (
+            calls
+            and self.api == "responses"
+            and any(
+                block.get("type") == "refusal"
+                for part in parts
+                if part.get("type") == "message"
+                for block in part["content"]
+            )
+        ):
+            raise ValueError("Bedrock refused a tool response")
+        finish = _finish(reason, calls)
         msg: dict[str, Any] = {"role": "assistant", "content": "".join(texts)}
         if calls:
+            if any(
+                p.get("type") in {"thinking", "redacted_thinking", "reasoning"}
+                or "reasoningContent" in p
+                for p in parts
+            ):
+                # The host carries the calls into the next assistant turn.
+                # Keep the original block order, including opaque signatures.
+                calls[0]["bedrock_replay"] = {
+                    "route": self.url(False) + "#" + self.model,
+                    "blocks": parts,
+                    "text": msg["content"],
+                }
             msg["tool_calls"] = calls
         return {
             "id": response.get("id") or "bedrock",
@@ -178,10 +255,24 @@ class Route:
                 {
                     "index": 0,
                     "message": msg,
-                    "finish_reason": _finish(reason, bool(calls)),
+                    "finish_reason": finish,
                 }
             ],
         }
+
+    @property
+    def prompted_json(self) -> bool:
+        # A valid one-field GPT-OSS probe can still be followed by malformed
+        # multi-field answers with response_format on the Chat route.
+        return self.api != "chat" or self.model.startswith("openai.gpt-oss-")
+
+    @property
+    def tagged(self) -> bool:
+        return (
+            self.api == "chat"
+            and self.service == "bedrock"
+            and self.model.startswith("openai.gpt-oss-")
+        )
 
 
 def _text(content: Any) -> str:
@@ -226,6 +317,9 @@ def _messages(chat: dict[str, Any], converse: bool) -> dict[str, Any]:
     messages: list[dict[str, Any]] = []
     for item in chat["messages"]:
         role = item["role"]
+        if replay := _replay(item):
+            messages.append({"role": "assistant", "content": replay})
+            continue
         if role in {"system", "developer"}:
             if text := _text(item.get("content")):
                 system.append(text)
@@ -235,9 +329,19 @@ def _messages(chat: dict[str, Any], converse: bool) -> dict[str, Any]:
             role = "user"
             call_id = item["tool_call_id"]
             if converse:
-                parts = [{"toolResult": {"toolUseId": call_id, "content": parts}}]
+                result = [p for p in parts if "text" not in p or p["text"].strip()]
+                parts = [
+                    {
+                        "toolResult": {
+                            "toolUseId": call_id,
+                            "content": result or [{"text": "(empty result)"}],
+                        }
+                    }
+                ]
             else:
                 parts = [{"type": "tool_result", "tool_use_id": call_id, "content": parts}]
+        if converse and role == "assistant" and item.get("tool_calls"):
+            parts = [p for p in parts if "text" not in p or p["text"].strip()]
         for call in item.get("tool_calls") or []:
             f = call["function"]
             args = f.get("arguments") or "{}"
@@ -289,22 +393,20 @@ def _responses(chat: dict[str, Any]) -> dict[str, Any]:
     items = []
     for m in chat["messages"]:
         role, content = m["role"], m.get("content")
+        if replay := _replay(m):
+            items.extend(replay)
+            continue
+        if isinstance(content, list):
+            content = [_response_part(block) for block in content]
         if role == "tool":
             items.append(
                 {
                     "type": "function_call_output",
                     "call_id": m["tool_call_id"],
-                    "output": _text(content),
+                    "output": content,
                 }
             )
             continue
-        if isinstance(content, list):
-            content = [
-                {"type": "input_image", "image_url": block["image_url"]["url"]}
-                if "image_url" in block
-                else {"type": "input_text", "text": block["text"]}
-                for block in content
-            ]
         if content:
             items.append({"role": role, "content": content})
         for call in m.get("tool_calls") or []:
@@ -335,9 +437,21 @@ def _responses(chat: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def _response_part(block: dict[str, Any]) -> dict[str, Any]:
+    if "image_url" in block:
+        image = block["image_url"]
+        url = image if isinstance(image, str) else image["url"]
+        if not url.startswith("data:image/") or ";base64," not in url:
+            raise ValueError("Responses requires an inline base64 image")
+        return {"type": "input_image", "image_url": url}
+    if "text" in block:
+        return {"type": "input_text", "text": block["text"]}
+    raise ValueError("Unsupported Responses content block")
+
+
 def _response_stop(event: dict[str, Any]) -> str:
     if event.get("status") == "completed":
-        return "stop"
+        return "completed"
     if event.get("status") == "incomplete":
         return (event.get("incomplete_details") or {}).get("reason") or "length"
     raise ValueError("Bedrock Responses did not complete")
@@ -351,185 +465,87 @@ def _tool(call_id: str, name: str, arguments: str) -> dict[str, Any]:
     }
 
 
-def _usage(data: dict[str, Any]) -> dict[str, int]:
-    incoming = data.get("inputTokens") or data.get("input_tokens") or data.get("prompt_tokens") or 0
-    outgoing = (
-        data.get("outputTokens") or data.get("output_tokens") or data.get("completion_tokens") or 0
+def _replay(message: dict[str, Any]) -> list[dict[str, Any]]:
+    calls = message.get("tool_calls")
+    if not calls or not (state := calls[0].get("bedrock_replay")):
+        return []
+    blocks: list[dict[str, Any]] = state["blocks"]
+    if message.get("role") != "assistant" or (message.get("content") or "") != state["text"]:
+        raise ValueError("Cannot alter a signed Bedrock assistant turn")
+    original = []
+    for block in blocks:
+        if block.get("type") == "function_call":
+            original.append((block["call_id"], block["name"], json.loads(block["arguments"])))
+        elif block.get("type") == "tool_use":
+            original.append((block["id"], block["name"], block["input"]))
+        elif "toolUse" in block:
+            tool = block["toolUse"]
+            original.append((tool["toolUseId"], tool["name"], tool["input"]))
+    if original != [
+        (c["id"], c["function"]["name"], json.loads(c["function"]["arguments"])) for c in calls
+    ]:
+        raise ValueError("Bedrock reasoning no longer matches the original tool calls")
+    return blocks
+
+
+def _validate_calls(calls: list[dict[str, Any]]) -> None:
+    seen: set[str] = set()
+    for call in calls:
+        call_id = call.get("id")
+        if not isinstance(call_id, str) or not call_id.strip() or call_id in seen:
+            raise ValueError("Missing or duplicate Bedrock tool ID")
+        seen.add(call_id)
+        function = call.get("function") or {}
+        name = function.get("name")
+        args = function.get("arguments")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Missing Bedrock tool name")
+        if not isinstance(args, str) or not isinstance(json.loads(args), dict):
+            raise ValueError("Bedrock tool arguments must be a JSON object")
+
+
+def _finish(reason: str | None, calls: list[dict[str, Any]]) -> str:
+    if calls:
+        if reason not in {"tool_use", "tool_calls", "completed"}:
+            raise ValueError(f"Interrupted Bedrock tool batch ({reason})")
+        _validate_calls(calls)
+        return "tool_calls"
+    if reason in {"length", "max_tokens", "max_output_tokens", "model_context_window_exceeded"}:
+        return "length"
+    if reason in {"content_filter", "guardrail_intervened", "content_filtered", "refusal"}:
+        return "content_filter"
+    if reason in {"stop", "end_turn", "stop_sequence", "completed"}:
+        return "stop"
+    raise ValueError(f"Invalid Bedrock stop reason ({reason})")
+
+
+def _usage(data: dict[str, Any]) -> dict[str, Any]:
+    incoming = data.get("inputTokens", data.get("input_tokens", data.get("prompt_tokens", 0)))
+    outgoing = data.get("outputTokens", data.get("output_tokens", data.get("completion_tokens", 0)))
+    prompt = dict(data.get("input_tokens_details") or data.get("prompt_tokens_details") or {})
+    completion = dict(
+        data.get("output_tokens_details") or data.get("completion_tokens_details") or {}
     )
+    # Converse and Claude report uncached input separately. OpenAI details
+    # (including reasoning tokens) are already part of their parent totals.
+    reads = data.get("cacheReadInputTokens", data.get("cache_read_input_tokens", 0))
+    writes = data.get("cacheWriteInputTokens", data.get("cache_creation_input_tokens", 0))
+    if reads:
+        prompt["cached_tokens"] = reads
+    if writes:
+        prompt["cache_write_tokens"] = writes
+    if data.get("reasoning_tokens"):
+        completion["reasoning_tokens"] = data["reasoning_tokens"]
+    total = data.get("totalTokens", data.get("total_tokens"))
+    if total is None:
+        incoming += reads + writes
+        total = incoming + outgoing
+    else:
+        incoming = total - outgoing
     return {
         "prompt_tokens": incoming,
         "completion_tokens": outgoing,
-        "total_tokens": incoming + outgoing,
+        "total_tokens": total,
+        "prompt_tokens_details": prompt,
+        "completion_tokens_details": completion,
     }
-
-
-def _finish(reason: str, tools: bool) -> str:
-    if reason == "tool_calls":
-        return "tool_calls"
-    if reason in {
-        "length",
-        "max_tokens",
-        "max_output_tokens",
-        "model_context_window_exceeded",
-    }:
-        return "length"
-    if reason in {
-        "content_filter",
-        "guardrail_intervened",
-        "content_filtered",
-        "refusal",
-    }:
-        return "content_filter"
-    return "tool_calls" if tools else "stop"
-
-
-class Stream:
-    """Decode AWS event frames or SSE without buffering the entire answer."""
-
-    def __init__(self, route: Route):
-        self.route = route
-        self.pending = bytearray()
-        self.calls: dict[int, int] = {}
-        self.counts: dict[str, Any] = {}
-        self.reason = "stop"
-        self.finished = False
-        self.prefix = (
-            "" if route.service == "bedrock" and route.model.startswith("openai.gpt-oss-") else None
-        )
-        self.frames: Any = None
-        if route.api in {"invoke", "converse"}:
-            from botocore.eventstream import EventStreamBuffer
-
-            self.frames = EventStreamBuffer()
-
-    def _events(self, data: bytes) -> Iterator[tuple[str, dict[str, Any]]]:
-        if self.frames is not None:
-            self.frames.add_data(data)
-            for frame in self.frames:
-                if frame.headers.get(":message-type") != "event":
-                    raise ValueError(
-                        "Bedrock stream error: " + frame.headers.get(":exception-type", "unknown")
-                    )
-                payload = json.loads(frame.payload)
-                kind = frame.headers.get(":event-type", "")
-                if self.route.api == "invoke":
-                    payload = json.loads(base64.b64decode(payload["bytes"]))
-                    if self.route.nova:
-                        kind, payload = next(iter(payload.items()))
-                yield kind, payload
-            return
-
-        self.pending.extend(data)
-        while b"\n" in self.pending:
-            line, _, self.pending = self.pending.partition(b"\n")
-            if not line.startswith(b"data:"):
-                continue
-            value = line[5:].strip()
-            if value == b"[DONE]":
-                self.finished = True
-            elif value:
-                yield "", json.loads(value)
-
-    def _answer(self, text: str) -> str:
-        if self.prefix is None:
-            return text
-        self.prefix += text
-        start = self.prefix.lstrip()
-        if "<reasoning>".startswith(start):
-            return ""
-        answer = self.prefix
-        if start.startswith("<reasoning>"):
-            _, closed, answer = start.partition("</reasoning>")
-            if not closed:
-                return ""
-            answer = answer.lstrip()
-        self.prefix = None
-        return answer
-
-    def _delta(self, kind: str, event: dict[str, Any]) -> dict[str, Any] | None:
-        kind = event.get("type") or kind
-        if event.get("error") or kind in {"response.failed", "error"}:
-            raise ValueError("Bedrock returned an error event")
-        for source in (event, event.get("message"), event.get("response")):
-            if isinstance(source, dict):
-                self.counts.update(source.get("usage") or {})
-        if self.route.api == "chat":
-            if not event.get("choices"):
-                return None
-            choice = event["choices"][0]
-            delta = choice.get("delta") or {}
-            if delta.get("content"):
-                delta["content"] = self._answer(delta["content"])
-            if choice.get("finish_reason"):
-                self.finished = True
-                self.reason = choice["finish_reason"]
-            return delta
-
-        delta = event.get("delta") or {}
-        if kind in {"response.output_text.delta", "response.refusal.delta"}:
-            return {"content": delta}
-        if kind in {"contentBlockDelta", "content_block_delta"} and "text" in delta:
-            return {"content": delta["text"]}
-
-        index = event.get("index", event.get("contentBlockIndex", event.get("output_index", 0)))
-        block = (
-            event.get("content_block") or event.get("item") or event.get("start", {}).get("toolUse")
-        )
-        if block and (
-            kind == "contentBlockStart"
-            or (kind == "content_block_start" and block.get("type") == "tool_use")
-            or (kind == "response.output_item.added" and block.get("type") == "function_call")
-        ):
-            self.calls[index] = len(self.calls)
-            call = _tool(
-                block.get("call_id") or block.get("toolUseId") or block["id"],
-                block["name"],
-                "",
-            )
-            call["index"] = self.calls[index]
-            return {"tool_calls": [call]}
-
-        args = None
-        if kind == "contentBlockDelta":
-            args = delta.get("toolUse", {}).get("input")
-        elif kind == "content_block_delta":
-            args = delta.get("partial_json")
-        elif kind == "response.function_call_arguments.delta":
-            args = delta
-        if args is not None:
-            return {"tool_calls": [{"index": self.calls[index], "function": {"arguments": args}}]}
-
-        if kind == "message_delta":
-            self.reason = delta.get("stop_reason") or self.reason
-        if kind in {"messageStop", "message_stop"}:
-            self.reason = event.get("stopReason") or self.reason
-            self.finished = True
-        if kind in {"response.completed", "response.incomplete"}:
-            self.reason = _response_stop(event["response"])
-            self.finished = True
-        return None
-
-    def _chunk(self, delta: dict[str, Any], reason: str | None = None) -> bytes:
-        chunk: dict[str, Any] = {
-            "object": "chat.completion.chunk",
-            "id": "bedrock",
-            "created": 0,
-            "model": self.route.model,
-            "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
-        }
-        if reason and self.counts:
-            chunk["usage"] = _usage(self.counts)
-        return b"data: " + json.dumps(chunk).encode() + b"\n\n"
-
-    def feed(self, data: bytes) -> Iterator[bytes]:
-        for kind, event in self._events(data):
-            if item := self._delta(kind, event):
-                yield self._chunk(item)
-
-    def end(self) -> bytes:
-        if not self.finished:
-            raise ValueError("Bedrock stream ended before its final event")
-        pending = self._chunk({"content": self.prefix}) if self.prefix else b""
-        return (
-            pending + self._chunk({}, _finish(self.reason, bool(self.calls))) + b"data: [DONE]\n\n"
-        )
