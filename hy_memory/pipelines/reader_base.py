@@ -3678,7 +3678,7 @@ class BaseReadPipeline(ReadPipeline):
             search_user_ids = user_ids if user_ids else None
             search_agent_ids = agent_ids
         else:
-            effective_agent_ids = agent_ids if agent_ids else [request.agent_id or "default"]
+            effective_agent_ids = agent_ids if agent_ids else [request.agent_id or "default_agent"]
             isolation_keys = [
                 MemoryNode.build_isolation_key(u, a, s)
                 for u in (user_ids or ["default"])
