@@ -104,6 +104,7 @@ _ADDED_COLUMNS = {
     # fact_link 反查就有。老库里那一列留着不管，有默认值不影响插入。
     "working_fact": {
         "fact_chain_summary": "TEXT NOT NULL DEFAULT ''",
+        "task_state": "TEXT NOT NULL DEFAULT ''",
         # 事实层比经验层晚补这一列，老库里已有的行会是 NULL。作用域过滤按
         # "NULL = 没记录分支"处理，不当成"记录了别的分支"，见 _scope_where。
         "branch": "TEXT",
