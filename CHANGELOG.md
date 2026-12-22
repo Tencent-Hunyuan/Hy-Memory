@@ -4,6 +4,8 @@ Hy Memory and MemHub are versioned and released independently.
 
 ## Unreleased
 
+- **Coding structured task facts (PR #291)**: rebased onto current `main`; `task_state` column wired through repository schema; `render_state()` uses localized field labels; carry-over re-embed after supersede now fails the write (`EMBEDDING_FAILED`) instead of silently dropping merge.
+
 ## MemHub 1.0.8 — 2026-11-18
 
 Build 49, on [`hy-memory==2.0.17`](https://pypi.org/project/hy-memory/2.0.17/).
