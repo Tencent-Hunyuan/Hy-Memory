@@ -73,8 +73,16 @@ def _leading_language_window(text: str, limit: int = _LEADING_LANGUAGE_CHARS) ->
     lets that machine text drown out the user's language.  The leading window
     captures the instruction instead, while skipping whitespace and punctuation.
     """
-    value = _LEADING_ROLE_PREFIX_RE.sub("", str(text or ""), count=1)
-    chars = [char for char in value if char.isalnum()]
+    value = str(text or "")
+    prefix = _LEADING_ROLE_PREFIX_RE.match(value)
+    # Avoid copying the rest of a long trace or collecting unused characters.
+    start = prefix.end() if prefix else 0
+    chars = []
+    for i in range(start, len(value)):
+        if len(chars) == limit:
+            break
+        if value[i].isalnum():
+            chars.append(value[i])
     return "".join(chars[:limit])
 
 
