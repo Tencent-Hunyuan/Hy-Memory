@@ -73,6 +73,20 @@ class TestStripToolMessages:
 
 
 class TestTruncate:
+    @pytest.mark.parametrize("head,tail", [(8, 0), (512, 0), (0, 512), (0, 0)])
+    def test_zero_window_stays_empty(self, head, tail):
+        text = "a" * 500 + "z" * 500
+        result = truncate_tool_result_text(text, max_bytes=256, head_bytes=head, tail_bytes=tail)
+        prefix = "a" * min(head, 192)
+        suffix = "z" * min(tail, 192)
+        omitted = len(text) - len(prefix) - len(suffix)
+        assert result == f"{prefix}\n\n[...{omitted} bytes omitted by truncate...]\n\n{suffix}"
+
+    def test_omitted_bytes_include_partial_utf8_characters(self):
+        text = "A" + "中" * 100 + "Z"
+        result = truncate_tool_result_text(text, max_bytes=256, head_bytes=2, tail_bytes=2)
+        assert result == "A\n\n[...300 bytes omitted by truncate...]\n\nZ"
+
     def test_prepare_keeps_all_turns_and_truncates_tool_and_assistant(self):
         msgs = []
         for i in range(10):
