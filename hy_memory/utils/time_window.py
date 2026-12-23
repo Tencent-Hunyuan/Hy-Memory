@@ -5,7 +5,6 @@ Agent Memory - 时间窗口管理
 """
 
 import threading
-import time
 from typing import Optional, Callable
 from datetime import datetime, timedelta
 import logging
@@ -41,7 +40,7 @@ class TimeWindowManager:
         self.config = config or TimeWindowConfig()
         self.delete_callback = delete_callback
         
-        self._running = False
+        self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
     
@@ -51,13 +50,14 @@ class TimeWindowManager:
             logger.info("Rolling delete is disabled")
             return
         
-        if self._running:
+        if self._thread and self._thread.is_alive():
             logger.warning("TimeWindowManager is already running")
             return
         
-        self._running = True
+        self._stop_event = threading.Event()
         self._thread = threading.Thread(
             target=self._check_loop,
+            args=(self._stop_event,),
             daemon=True,
             name="TimeWindowManager"
         )
@@ -66,22 +66,22 @@ class TimeWindowManager:
     
     def stop(self):
         """停止后台检查线程"""
-        self._running = False
+        self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=5)
             self._thread = None
         logger.info("TimeWindowManager stopped")
     
-    def _check_loop(self):
+    def _check_loop(self, stop_event: threading.Event):
         """后台检查循环"""
-        while self._running:
+        while not stop_event.is_set():
             try:
                 self._check_and_delete()
             except Exception as e:
                 logger.error(f"Error in time window check: {e}")
             
             # 等待下一次检查
-            time.sleep(self.config.rolling_check_interval)
+            stop_event.wait(self.config.rolling_check_interval)
     
     def _check_and_delete(self):
         """检查并删除过期记忆"""
