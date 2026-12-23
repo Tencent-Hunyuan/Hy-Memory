@@ -108,6 +108,12 @@ class TestOpenKwargs:
             GraphStoreConfig(buffer_pool_mb=0, max_threads=0)
         ) == {}
 
+    def test_explicit_limits_override_env(self, monkeypatch):
+        monkeypatch.setenv("MEMORY_GRAPH_BUFFER_POOL_MB", "128")
+        monkeypatch.setenv("MEMORY_GRAPH_MAX_THREADS", "1")
+        cfg = MemoryConfig.from_dict({"graph_store": {"buffer_pool_mb": 0, "max_threads": 2}})
+        assert kuzu_database_kwargs(cfg.graph_store) == {"max_num_threads": 2}
+
     def test_from_dict(self):
         cfg = MemoryConfig.from_dict({"graph_store": {"buffer_pool_mb": 256}})
         assert cfg.graph_store.buffer_pool_mb == 256

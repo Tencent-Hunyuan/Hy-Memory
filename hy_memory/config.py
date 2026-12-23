@@ -887,6 +887,9 @@ class GraphStoreConfig:
     multi_seed_bonus: float = None     # env: MEMORY_GRAPH_MULTI_SEED_BONUS
     temporal_tau_days: float = None    # env: MEMORY_GRAPH_TEMPORAL_TAU_DAYS
     temporal_affinity_floor: float = None  # env: MEMORY_GRAPH_TEMPORAL_AFFINITY_FLOOR
+    # Kuzu 资源限制，显式传入 0 时使用 Kuzu 自身默认值。
+    buffer_pool_mb: int = None
+    max_threads: int = None
 
     def __post_init__(self):
         if self.provider is None:
@@ -910,6 +913,10 @@ class GraphStoreConfig:
             )
         if self.database is None:
             self.database = os.getenv("NEO4J_DATABASE", "neo4j")
+        if self.buffer_pool_mb is None:
+            self.buffer_pool_mb = _get_env_int("MEMORY_GRAPH_BUFFER_POOL_MB", 512)
+        if self.max_threads is None:
+            self.max_threads = _get_env_int("MEMORY_GRAPH_MAX_THREADS", 4)
 
         # ── 记忆关系图参数（默认值见 docs/pro_graph_design.md）──
         if self.memory_graph_write is None:
