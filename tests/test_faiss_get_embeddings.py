@@ -55,3 +55,33 @@ def test_get_embeddings_reconstructs_upserted_and_updated_vectors(tmp_path):
             await store.close()
 
     asyncio.run(_run())
+
+
+def test_persisted_index_round_trips_from_unicode_directory(tmp_path):
+    async def _run():
+        config = _config(tmp_path / "\U0001f680")
+        store = FaissVectorStore(config)
+        await store.initialize()
+        try:
+            node = MemoryNode(
+                user_id="u1",
+                agent_id="a1",
+                session_id="s1",
+                source="default",
+                layer=MemoryLayer.L1_RAW,
+                content="hello",
+                embedding=[1.0, 0.0, 0.0, 0.0],
+            )
+            await store.upsert(node)
+        finally:
+            await store.close()
+
+        reopened = FaissVectorStore(config)
+        await reopened.initialize()
+        try:
+            got = await reopened.get_embeddings([node.node_id])
+            assert got[node.node_id] == pytest.approx([1.0, 0.0, 0.0, 0.0])
+        finally:
+            await reopened.close()
+
+    asyncio.run(_run())
