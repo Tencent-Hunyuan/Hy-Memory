@@ -271,3 +271,103 @@ class TestReconcilerPersistsState:
         stored = await coding_store.get_fact(facts[0].fact_id, user_id="u1")
         assert stored.statement == "plain prose fact"
         assert stored.task_state == ""
+
+    async def test_supersede_carry_over_reembed_failure_raises_write_error(
+        self, coding_store, mock_embed, monkeypatch
+    ):
+        from hy_memory.coding.types import CodingWriteError
+
+        old_state = _state_json("three separate cases")
+        await coding_store.insert_fact(WorkingFact(
+            fact_id="f_old", user_id="u1", session_id="s",
+            statement=render_state(json.loads(old_state)), task_state=old_state,
+        ))
+        llm = MockLLMProvider([
+            json.dumps({"ops": [{"draft_idx": 0, "supersedes": ["f_old"]}]}),
+            "summary",
+        ])
+        rec = WorkingFactReconciler(coding_store, mock_embed, llm)
+
+        orig_embed = coding_store.embed_fact
+        calls = {"n": 0}
+
+        async def flaky_embed(fact):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("embedder down on carry-over")
+            return await orig_embed(fact)
+
+        monkeypatch.setattr(coding_store, "embed_fact", flaky_embed)
+        with pytest.raises(CodingWriteError) as exc_info:
+            await rec.reconcile([_draft_with_state("one fallthrough block")],
+                                user_id="u1", session_id="s")
+        assert exc_info.value.error_code == "EMBEDDING_FAILED"
+
+
+def test_task_state_in_create_fact_table_sql_and_postgres_migration(monkeypatch):
+    from contextlib import contextmanager
+    from hy_memory.config import BusinessStoreConfig
+    from hy_memory.coding import repository_postgres
+    from hy_memory.coding.repository_schema import _CREATE_FACT_TABLE_SQL
+
+    assert "task_state" in _CREATE_FACT_TABLE_SQL
+
+    executed = []
+
+    class FakeConn:
+        def execute(self, sql, params=None):
+            executed.append(str(sql))
+            return self
+
+        def fetchone(self):
+            return {"version": 1}
+
+        @contextmanager
+        def transaction(self):
+            yield
+
+        def close(self):
+            pass
+
+    @contextmanager
+    def fake_init_ns(conn, schema):
+        yield
+
+    monkeypatch.setattr(repository_postgres, "connect_postgres", lambda settings, **kw: FakeConn())
+    monkeypatch.setattr(repository_postgres, "initialize_namespace", fake_init_ns)
+
+    cfg = BusinessStoreConfig(backend="postgres", postgres_dsn="postgresql://u:p@localhost/db")
+    repo = repository_postgres.PostgresMemoryRepository(cfg, "coding")
+    repo.initialize()
+    try:
+        assert any("CREATE TABLE IF NOT EXISTS working_fact" in s and "task_state" in s for s in executed)
+        assert any(
+            "ALTER TABLE working_fact ADD COLUMN IF NOT EXISTS task_state" in s
+            for s in executed
+        )
+    finally:
+        repo.close()
+
+
+def test_chain_store_selection_and_thread_saids_use_repository(tmp_path):
+    from hy_memory.coding.chain_store import HyCodeMem
+
+    chain = HyCodeMem(str(tmp_path), owner="u1|repo")
+    try:
+        for said, val in (("first version", 1), ("second version", 2)):
+            text = (
+                f"user: {said}\nassistant:\n"
+                "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+                f"@@ -1 +1 @@ def f\n-return 0\n+return {val}\n"
+            )
+            assert chain.observe(text, {"branch": "feat/x"}) == 1
+        facts = [{"statement": "feat/x f", "files": ["a.py"], "branch": "feat/x"}]
+        picked, used = chain.collect_threads(facts, instruction="check f")
+        assert used == [0] and len(picked) == 1
+        tid = picked[0][1][0][0]
+        assert chain.thread_saids(tid) == ["first version", "second version"]
+        block_no_body, _ = chain.decorate(facts, selection={tid: {"no_body": True}})
+        assert "first version" in block_no_body and "second version" in block_no_body
+        assert "return 2" not in block_no_body
+    finally:
+        chain.close()
