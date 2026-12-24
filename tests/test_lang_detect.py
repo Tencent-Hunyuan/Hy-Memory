@@ -39,6 +39,12 @@ def test_leading_window_ignores_role_prefix_and_punctuation():
     assert _leading_language_window("  [user]: 请修复 api_client.py") == "请修复apiclie"
 
 
+def test_leading_window_stops_at_custom_limit_before_long_trace():
+    text = "[user]: 请_查 42" + "x" * 100_000
+    assert _leading_language_window(text, limit=4) == "请查42"
+    assert _leading_language_window(text, limit=0) == ""
+
+
 def test_messages_route_from_message_content_not_role_names():
     messages = [
         {"role": "user", "content": "请修复 search_client.py 的超时问题"},
