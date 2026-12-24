@@ -29,6 +29,7 @@ HY Memory Client - 面向用户的同步客户端（无状态）
 import asyncio
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -7432,13 +7433,20 @@ class HyMemoryClient:
                 return failed("every node needs a unique node_id")
             seen_ids.add(node.node_id)
             embedding = data.get("embedding")
+            if embedding is not None and not isinstance(embedding, (list, tuple)):
+                return failed("embedding must be an array of numbers")
             if embedding:
                 if dims and len(embedding) != int(dims):
                     return failed(
                         f"embedding width {len(embedding)} does not match "
                         f"the vector store ({dims})"
                     )
-                node.embedding = [float(value) for value in embedding]
+                try:
+                    node.embedding = [float(value) for value in embedding]
+                except (TypeError, ValueError, OverflowError):
+                    return failed("embedding contains an invalid number")
+                if not all(math.isfinite(value) for value in node.embedding):
+                    return failed("embedding must contain only finite numbers")
             else:
                 node.embedding = None
                 missing.append(node)
