@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS working_fact (
     derived_experience_ids TEXT NOT NULL DEFAULT '[]',
     status                 TEXT NOT NULL DEFAULT 'active',
     fact_chain_summary     TEXT NOT NULL DEFAULT '',
+    task_state             TEXT NOT NULL DEFAULT '',
     memory_at              INTEGER,
     created_at             TEXT NOT NULL
 );
