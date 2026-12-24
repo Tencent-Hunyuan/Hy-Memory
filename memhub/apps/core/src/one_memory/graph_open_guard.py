@@ -430,10 +430,11 @@ class GraphOpenGuard:
             return self._quarantined(graph_path, failed, "core_died_during_probe")
         self._state = "opening"
         budget_s = self.probe.budget_s(graph_path)
-        self._write_startup_receipt("graph_open", int(budget_s * 1000) + STARTUP_PHASE_MARGIN_MS)
-        # Written before the probe: a start that dies during it leaves this
-        # behind, and that is how the next start knows.
+        # Written before advertising the graph_open phase and starting the
+        # probe: a start killed once the receipt is visible already has the
+        # attempt recorded on disk so the next start counts it.
         self._write_marker(_Marker(failed + 1, str(graph_path), self._now().isoformat()))
+        self._write_startup_receipt("graph_open", int(budget_s * 1000) + STARTUP_PHASE_MARGIN_MS)
         try:
             result = self.probe(graph_path)
         finally:
