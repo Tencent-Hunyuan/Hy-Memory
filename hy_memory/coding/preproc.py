@@ -99,13 +99,18 @@ def truncate_tool_result_text(
     # 给省略标记预留空间，不能因为窗口和过大而把超限原文直接返回。
     marker_budget = min(96, max(24, max_bytes // 4))
     content_budget = max(2, max_bytes - marker_budget)
-    requested = max(1, head_bytes + tail_bytes)
-    if head_bytes + tail_bytes > content_budget:
-        head_bytes = max(1, int(content_budget * head_bytes / requested))
-        tail_bytes = max(1, content_budget - head_bytes)
+    head_bytes = max(0, head_bytes)
+    tail_bytes = max(0, tail_bytes)
+    if not head_bytes or not tail_bytes:
+        head_bytes = min(head_bytes, content_budget)
+        tail_bytes = min(tail_bytes, content_budget)
+    elif head_bytes + tail_bytes > content_budget:
+        scaled_head = content_budget * head_bytes // (head_bytes + tail_bytes)
+        head_bytes = min(content_budget - 1, max(1, scaled_head))
+        tail_bytes = content_budget - head_bytes
     head = raw[:head_bytes].decode("utf-8", errors="ignore")
-    tail = raw[-tail_bytes:].decode("utf-8", errors="ignore")
-    omitted = len(raw) - head_bytes - tail_bytes
+    tail = raw[len(raw) - tail_bytes:].decode("utf-8", errors="ignore")
+    omitted = len(raw) - len(head.encode("utf-8")) - len(tail.encode("utf-8"))
     return (
         head
         + f"\n\n[...{omitted} bytes omitted by truncate...]\n\n"
