@@ -897,6 +897,9 @@ class GraphStoreConfig:
     multi_seed_bonus: float = None     # env: MEMORY_GRAPH_MULTI_SEED_BONUS
     temporal_tau_days: float = None    # env: MEMORY_GRAPH_TEMPORAL_TAU_DAYS
     temporal_affinity_floor: float = None  # env: MEMORY_GRAPH_TEMPORAL_AFFINITY_FLOOR
+    # Kuzu 资源限制，显式传入 0 时使用 Kuzu 自身默认值。
+    buffer_pool_mb: int = None
+    max_threads: int = None
 
     def __post_init__(self):
         if self.provider is None:
