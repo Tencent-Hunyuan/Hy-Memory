@@ -33,7 +33,6 @@ from .preproc import (
     prepare_extractor_messages,
 )
 from .judge import _store_coding_log
-from .fact_state import normalize_state, render_state
 from .types import CodingMemoryDraft, CodingWriteError, WorkingFactDraft
 
 
@@ -221,7 +220,8 @@ class CodingMemoryExtractor:
 
         Raises:
             CodingWriteError: 未开启原文兜底时，LLM 调用失败（LLM_ERROR）、返回空
-                content（EMPTY_RESPONSE）或回复解析不出 JSON 对象（JSON_PARSE_FAILED）。
+                content（EMPTY_RESPONSE）、回复被 token 预算截断（OUTPUT_TRUNCATED）
+                或回复解析不出 JSON 对象（JSON_PARSE_FAILED）。
         """
         if not messages:
             return [], []
@@ -313,7 +313,9 @@ class CodingMemoryExtractor:
         # 模型答了且没有可记的内容（如 {"experiences": [], "fact": null}）是正常的空
         # 抽取；200 但 content 为空、或回复解析不出 JSON 对象，是模型失败，不能当成
         # 「成功、0 条」。原文兜底显式开启时沿用旧行为（交给下面的 verbatim 兜底）。
-        failure = self._output_failure(resp.content)
+        failure = self._output_failure(
+            resp.content, getattr(resp, "finish_reason", "") or ""
+        )
         if failure is not None and not self.verbatim_fallback_enabled:
             code, message = failure
             await _store_coding_log(
@@ -351,7 +353,7 @@ class CodingMemoryExtractor:
 
         fact_drafts: List[WorkingFactDraft] = []
         for raw in raw_facts:
-            f = self._normalize_fact_draft(raw, language=prompt_language)
+            f = self._normalize_fact_draft(raw)
             if f is not None:
                 fact_drafts.append(f)
 
@@ -377,9 +379,6 @@ class CodingMemoryExtractor:
                     files=f.files,
                     subject=f.subject,
                     details=verbatim_details,
-                    # 结构化状态必须原样带过去：这里只替换 details 的来源，
-                    # 掉了 task_state 会让覆盖时拿不到上一版的 rejected。
-                    task_state=f.task_state,
                 )
                 for f in fact_drafts
             ]
@@ -511,11 +510,25 @@ class CodingMemoryExtractor:
         return "\n".join(rows)
 
     @classmethod
-    def _output_failure(cls, text: Optional[str]) -> Optional[Tuple[str, str]]:
-        """回复本身是失败时返回 (error_code, message)；正常（含空抽取）返回 None。"""
+    def _output_failure(
+        cls, text: Optional[str], finish_reason: str = ""
+    ) -> Optional[Tuple[str, str]]:
+        """回复本身是失败时返回 (error_code, message)；正常（含空抽取）返回 None。
+
+        finish_reason=length 且解析不出 JSON 对象时报 OUTPUT_TRUNCATED 而不是
+        JSON_PARSE_FAILED：预算不够和输出坏了的修复动作完全不同（提高
+        max_tokens 重试 vs 换模型 / 修 prompt），混在一个码里会把排查带偏。
+        """
         if not (text or "").strip():
             return "EMPTY_RESPONSE", "coding extract LLM returned empty response"
         if cls._load_output_object(text) is None:
+            if str(finish_reason or "").strip().lower() == "length":
+                return (
+                    "OUTPUT_TRUNCATED",
+                    "coding extract output was cut off by the token budget "
+                    f"(finish_reason=length, {len(text)} chars); "
+                    "retry with a larger max_tokens",
+                )
             return (
                 "JSON_PARSE_FAILED",
                 f"coding extract output is not a JSON object ({len(text)} chars)",
@@ -665,32 +678,11 @@ class CodingMemoryExtractor:
         )
 
     @staticmethod
-    def _normalize_fact_draft(
-        raw: Dict[str, Any], *, language: Optional[str] = None,
-    ) -> Optional[WorkingFactDraft]:
-        """把 LLM 输出的单条 fact 规范化。返回 None 表示既没有 state 也没有 statement。
-
-        结构化优先：模型给了 `state` 就渲染成 statement（检索向量 + 注入内容），
-        并把 JSON 原样留给 store；没给（老提示词、模型自由发挥）就退回散文 statement。
-        两者都没有才丢。
-        """
-        # 兼容两种形状：新提示词把状态字段平铺在 fact 对象里；也接受显式的 state 子对象
-        # （自定义提示词 / 老版本可能这么给）。normalize_state 在缺 task 名时返回 None。
-        _state_raw = raw.get("state") if isinstance(raw.get("state"), dict) else raw
-        state = normalize_state(_state_raw)
+    def _normalize_fact_draft(raw: Dict[str, Any]) -> Optional[WorkingFactDraft]:
+        """把 LLM 输出的单条 fact 规范化。返回 None 表示 statement 为空。"""
         statement = (raw.get("statement") or "").strip()
-        task_state = ""
-        if state is not None:
-            task_state = json.dumps(state, ensure_ascii=False)
-            rendered = render_state(state, language=language)
-            if rendered:
-                if statement and statement != rendered:
-                    # 结构化是权威：散文视图与它不一致时以结构为准，但留一行日志，
-                    # 免得"模型两处说法不同"这种缺陷被静默吞掉。
-                    logger.debug("[coding-extract] statement overridden by state render")
-                statement = rendered
         if not statement:
-            logger.debug(f"[coding-extract] drop fact missing statement and state: {raw}")
+            logger.debug(f"[coding-extract] drop fact missing statement: {raw}")
             return None
 
         files_raw = raw.get("files") or []
@@ -718,8 +710,7 @@ class CodingMemoryExtractor:
             details = details[:_MAX_DETAILS_CHARS] + "\n…(truncated)"
 
         return WorkingFactDraft(
-            statement=statement, files=files, subject=subject, details=details,
-            task_state=task_state,
+            statement=statement, files=files, subject=subject, details=details
         )
 
 
