@@ -3676,6 +3676,7 @@ class HyMemoryClient:
                 # 多 user 检索时调用方需据此追溯归属（R1）
                 "user_id": mem.get("user_id", "") or "",
                 "agent_id": mem.get("agent_id", "") or "",
+                "session_id": mem.get("session_id", "") or "",
                 "source": mem.get("source", "default") or "default",
                 "retrieval_source": mem.get("retrieval_source", "") or "",
                 "owner": mem.get("owner"),
