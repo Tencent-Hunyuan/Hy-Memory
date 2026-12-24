@@ -95,6 +95,10 @@ class PostgresMemoryRepository(RelationalMemoryRepository):
                     "memory_at        INTEGER", "memory_at        BIGINT"
                 ).replace("memory_at              INTEGER", "memory_at              BIGINT")
                 execute_schema(self._conn, ddl.replace("REAL", "DOUBLE PRECISION"))
+                self._conn.execute(
+                    "ALTER TABLE working_fact ADD COLUMN IF NOT EXISTS "
+                    "task_state TEXT NOT NULL DEFAULT ''"
+                )
                 for statement in _CREATE_INDEX_SQL:
                     self._conn.execute(statement)
             self._trace_conn = connect_postgres(self.settings)
