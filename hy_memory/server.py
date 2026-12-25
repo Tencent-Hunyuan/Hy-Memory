@@ -550,7 +550,24 @@ class MemoryHTTPHandler(BaseHTTPRequestHandler):
         """POST /api/v1/list"""
         client = _get_client()
         kwargs = {}
-        for key in ("user_id", "agent_id", "limit", "offset", "order"):
+        for key in (
+            "user_id",
+            "agent_id",
+            "limit",
+            "offset",
+            "order",
+            "workspace_id",
+            "branch",
+            "user_ids",
+            "agent_ids",
+            "session_ids",
+            "include_sources",
+            "exclude_sources",
+            "layers",
+            "statuses",
+            "with_evolution",
+            "scene",
+        ):
             if key in body:
                 kwargs[key] = body[key]
         result = client.list_memories(**kwargs)
