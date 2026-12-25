@@ -26,7 +26,54 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      sdk: ${{ steps.filter.outputs.sdk }}
+      memhub: ${{ steps.filter.outputs.memhub }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "sdk=true" >> "$GITHUB_OUTPUT"
+            echo "memhub=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! files="$(git diff --name-only HEAD^1 HEAD 2>/dev/null)" || [[ -z "$files" ]]; then
+            # Fail open if the merge commit parents cannot be diffed.
+            echo "sdk=true" >> "$GITHUB_OUTPUT"
+            echo "memhub=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sdk=false
+          memhub=false
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              .github/workflows/ci.yml)
+                sdk=true
+                memhub=true
+                ;;
+              memhub/*)
+                memhub=true
+                ;;
+              *)
+                sdk=true
+                ;;
+            esac
+          done <<< "$files"
+          echo "sdk=${sdk}" >> "$GITHUB_OUTPUT"
+          echo "memhub=${memhub}" >> "$GITHUB_OUTPUT"
+
   sdk:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -58,6 +105,8 @@ jobs:
       - run: uv run pytest tests/ -q -o log_cli=false
 
   memhub:
+    needs: changes
+    if: needs.changes.outputs.memhub == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
