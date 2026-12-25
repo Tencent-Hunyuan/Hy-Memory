@@ -52,6 +52,102 @@ def _create(store, secrets, *, parameter: str | None = None, name: str = "openai
     )
 
 
+def test_bedrock_settings_do_not_silently_change_identity_or_thinking(tmp_path):
+    secrets = InMemorySecretStore()
+    store = ModelProfileStore(tmp_path / "models.sqlite3")
+    data = dict(name="test", provider_kind="bedrock", model="openai.gpt-oss-20b-1:0")
+    with pytest.raises(ValidationError, match="thinking"):
+        ModelProfileInput.model_validate({**data, "disable_thinking": True})
+    p = store.create(ModelProfileInput.model_validate({**data, "api_key": "fixture"}), secrets)
+    assert not p.disable_thinking
+    assert p.base_url
+    stale = p.model_copy(
+        update={"capabilities": p.capabilities.model_copy(update={"structured_output": True})}
+    )
+    for request in (_sdk_answer_request, _answer_request):
+        assert "response_format" not in request(stale, "fixture", "test", ())[-1]
+
+    def change(**kwargs):
+        return store.update(
+            p.profile_id, ModelProfilePatch(expected_revision=p.revision, **kwargs), secrets
+        )
+
+    with pytest.raises(ValueError, match="thinking"):
+        change(disable_thinking=True)
+    assert change(base_url=p.base_url + "/").revision == p.revision
+    assert store.resolve_snapshot_secret(p.profile_id, p.revision, secrets) == "fixture"
+    other = p.base_url.replace("us-west-2", "us-east-1")
+    with pytest.raises(ValueError, match="explicitly clear"):
+        change(base_url=other)
+    p = change(base_url=other, api_key=SecretStr("new-key"))
+    assert store.resolve_snapshot_secret(p.profile_id, p.revision, secrets) == "new-key"
+    assert not change(clear_api_key=True).has_configured_api_key
+
+
+def test_bedrock_profile_signs_the_pinned_sdk_request(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("botocore")
+    from hy_memory.agent.llm_provider import LLMProvider
+
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "test-session")
+    store = ModelProfileStore(tmp_path / "one-memory.sqlite3")
+    profile = store.create(
+        ModelProfileInput(
+            name="Bedrock",
+            provider_kind=ProviderKind.BEDROCK,
+            model="openai.gpt-oss-20b-1:0",
+        ),
+        InMemorySecretStore(),
+    )
+    calls = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "test",
+                "model": profile.model,
+                "object": "chat.completion",
+                "created": 1,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": "<reasoning>fixture</reasoning>ok",
+                        },
+                    }
+                ],
+            },
+        )
+
+    config = build_sdk_config(
+        store.snapshot(profile.profile_id, profile.revision),
+        api_key=None,
+        data_dir=tmp_path / "data",
+        http_transport_factory=lambda: httpx.MockTransport(handle),
+    )
+    config.llm.max_retries = 1
+
+    async def generate() -> None:
+        provider = LLMProvider(config)
+        try:
+            assert (await provider.complete("hi")).content == "ok"
+        finally:
+            await provider.close()
+
+    asyncio.run(generate())
+    [request] = calls
+    assert "/us-west-2/bedrock/aws4_request" in request.headers["authorization"]
+    assert request.headers["x-amz-security-token"] == "test-session"
+    assert "max_completion_tokens" in json.loads(request.content)
+
+
 def test_profiles_default_to_max_tokens_and_keep_the_choice(tmp_path) -> None:
     secrets = InMemorySecretStore()
     store = ModelProfileStore(tmp_path / "one-memory.sqlite3")

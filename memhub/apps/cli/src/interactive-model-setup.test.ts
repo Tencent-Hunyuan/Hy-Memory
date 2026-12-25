@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { CoreReader } from "./core-client.js";
 import type { CoreOperations } from "./core-operations.js";
 import type { WizardPrompter } from "./init-wizard.js";
-import { runInteractiveModelSetup } from "./interactive-model-setup.js";
+import {
+  CLI_PROVIDER_PRESETS,
+  runInteractiveModelSetup,
+} from "./interactive-model-setup.js";
 
 const PROFILE_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -154,6 +157,30 @@ function clients(options: { failedProbes?: number } = {}) {
 }
 
 describe("interactive model setup", () => {
+  it("selects Mantle without storing a key when using SigV4", async () => {
+    const index = CLI_PROVIDER_PRESETS.findIndex(
+      (p) => p.id === "bedrock-mantle",
+    );
+    const prompt = prompter([String(index + 1), "", ""], "");
+    const api = clients();
+    await runInteractiveModelSetup(prompt.value, api, {
+      dataDir: "/private/tmp/memhub-interactive-test/data",
+      hostHome: "/private/tmp/memhub-interactive-test/home",
+      installHosts: false,
+    });
+    expect(api.post).toHaveBeenCalledWith(
+      "/api/v1/model-profiles",
+      expect.objectContaining({
+        provider_kind: "bedrock",
+        base_url: "https://bedrock-mantle.us-east-1.api.aws/v1",
+        model: "openai.gpt-oss-20b",
+        disable_thinking: false,
+        output_token_parameter: "max_completion_tokens",
+      }),
+    );
+    expect(api.post.mock.calls[0][1]).not.toHaveProperty("api_key");
+  });
+
   it("uses App defaults and keeps the key out of output", async () => {
     const prompt = prompter(["", "", ""]);
     const api = clients();

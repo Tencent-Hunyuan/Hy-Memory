@@ -30,6 +30,7 @@ export const GENERATION_PROTOCOLS: readonly {
     supported: true,
   },
   { value: "ollama", label: "Ollama（本机）", supported: true },
+  { value: "bedrock", label: "Amazon Bedrock", supported: true },
   { value: "anthropic", label: "Anthropic（暂不支持）", supported: false },
   { value: "hy_default", label: "HY 托管（当前不可用）", supported: false },
 ];
@@ -38,6 +39,10 @@ export function presetForGeneration(profile: {
   provider_kind: string;
   base_url: string | null;
 }): string {
+  if (profile.provider_kind === "bedrock")
+    return profile.base_url?.startsWith("https://bedrock-mantle.")
+      ? "bedrock-mantle"
+      : "bedrock";
   return (
     PROVIDER_PRESETS.find(
       (preset) =>
@@ -324,22 +329,24 @@ export function GenerationTechnicalFields({
       <small className="generation-runtime-note">
         {text("留空使用 Core 默认值。")}
       </small>
-      <label className="generation-thinking">
-        <input
-          name="disable-thinking"
-          type="checkbox"
-          checked={values.disable_thinking}
-          disabled={disabled}
-          onChange={(event) =>
-            onChange({ disable_thinking: event.target.checked })
-          }
-        />
-        {text("关闭思考模式")}
-      </label>
+      {values.provider_kind !== "bedrock" && (
+        <label className="generation-thinking">
+          <input
+            name="disable-thinking"
+            type="checkbox"
+            checked={values.disable_thinking}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange({ disable_thinking: event.target.checked })
+            }
+          />
+          {text("关闭思考模式")}
+        </label>
+      )}
     </>
   );
 }
 
-function endpointKey(value: string): string {
+export function endpointKey(value: string): string {
   return value.trim().replace(/\/+$/, "").toLowerCase();
 }

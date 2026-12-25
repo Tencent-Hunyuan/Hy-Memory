@@ -39,6 +39,7 @@ const LIVE_SYNC_STATES = [
 const PROVIDER_KINDS = [
   "hy_default",
   "openai_compatible",
+  "bedrock",
   "anthropic",
   "ollama",
   "local_onnx",

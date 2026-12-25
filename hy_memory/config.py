@@ -131,7 +131,7 @@ class VectorStoreConfig:
 class LLMConfig:
     """LLM 配置（用于记忆提取和处理）"""
 
-    # provider 目前统一使用 openai；第三方服务通过兼容的 base_url 接入。
+    # Bedrock 和 Mantle 使用独立的区域端点与认证，其他服务使用 OpenAI 兼容配置。
     provider: str = None
     model: str = None
     api_key: Optional[str] = None
@@ -180,6 +180,19 @@ class LLMConfig:
     def __post_init__(self):
         if self.provider is None:
             self.provider = os.getenv("MEMORY_LLM_PROVIDER", "openai")
+        if self.provider in ("bedrock", "bedrock_mantle"):
+            from .bedrock import endpoint
+
+            region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
+            base_url = self.base_url or os.getenv("MEMORY_LLM_BASE_URL")
+            self.base_url, _, _ = endpoint(self.provider, region, base_url)
+            if self.api_key is None:
+                self.api_key = os.getenv("MEMORY_LLM_API_KEY") or os.getenv("AWS_BEARER_TOKEN_BEDROCK", "")
+            if self.model is None:
+                default = "openai.gpt-oss-20b-1:0" if self.provider == "bedrock" else "openai.gpt-oss-20b"
+                self.model = os.getenv("MEMORY_LLM_MODEL", default)
+            if self.output_token_parameter is None:
+                self.output_token_parameter = os.getenv("MEMORY_LLM_OUTPUT_TOKEN_PARAMETER", "max_completion_tokens")
         if self.model is None:
             self.model = os.getenv("MEMORY_LLM_MODEL", "gpt-4.1-nano")
         if self.api_key is None:

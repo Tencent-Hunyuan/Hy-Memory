@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
+from one_memory.bedrock import endpoint as bedrock_endpoint
 from one_memory.database import take_the_write_lock_first
 from one_memory.database_access import main_database
 from one_memory.memory_server.migrations import (
@@ -31,12 +32,14 @@ DEFAULT_OUTPUT_TOKEN_PARAMETER: OutputTokenParameter = "max_tokens"
 class ProviderKind(StrEnum):
     HY_DEFAULT = "hy_default"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
     ANTHROPIC = "anthropic"
     OLLAMA = "ollama"
     LOCAL_ONNX = "local_onnx"
 
 
 DEFAULT_BASE_URLS = {
+    ProviderKind.BEDROCK: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
     ProviderKind.OPENAI_COMPATIBLE: "https://api.openai.com/v1",
     ProviderKind.ANTHROPIC: "https://api.anthropic.com",
     ProviderKind.OLLAMA: "http://127.0.0.1:11434",
@@ -73,8 +76,16 @@ class ModelProfileInput(BaseModel):
     timeout_seconds: int = Field(default=240, ge=1, le=600)
     max_concurrency: int = Field(default=4, ge=1, le=32)
     context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
-    disable_thinking: bool = True
-    output_token_parameter: OutputTokenParameter = DEFAULT_OUTPUT_TOKEN_PARAMETER
+    disable_thinking: bool = Field(
+        default_factory=lambda data: data["provider_kind"] is not ProviderKind.BEDROCK
+    )
+    output_token_parameter: OutputTokenParameter = Field(
+        default_factory=lambda data: (
+            "max_completion_tokens"
+            if data["provider_kind"] is ProviderKind.BEDROCK
+            else DEFAULT_OUTPUT_TOKEN_PARAMETER
+        )
+    )
 
     @field_validator("creation_operation_id")
     @classmethod
@@ -93,6 +104,10 @@ class ModelProfileInput(BaseModel):
         if base_url is None:
             raise ValueError("base_url is required")
         validate_model_base_url(base_url)
+        if self.provider_kind is ProviderKind.BEDROCK:
+            bedrock_endpoint(base_url, self.model)
+            if self.disable_thinking:
+                raise ValueError("Bedrock has no universal thinking-off setting")
         (
             embedding_provider_kind,
             embedding_model,
@@ -112,6 +127,7 @@ class ModelProfileInput(BaseModel):
         )
         if embedding_provider in {
             ProviderKind.HY_DEFAULT,
+            ProviderKind.BEDROCK,
             ProviderKind.ANTHROPIC,
         }:
             raise ValueError("embedding provider must be OpenAI-compatible, Ollama, or local ONNX")
@@ -629,6 +645,19 @@ class ModelProfileStore:
     ) -> ModelProfile:
         current = self.require(profile_id, secrets)
         base_url = patch.base_url if patch.base_url is not None else current.base_url
+        if current.provider_kind is ProviderKind.BEDROCK:
+            route = bedrock_endpoint(base_url, patch.model or current.model)
+            if patch.disable_thinking:
+                raise ValueError("Bedrock has no universal thinking-off setting")
+            if (
+                current.has_configured_api_key
+                and route.origin != bedrock_endpoint(current.base_url, current.model).origin
+                and patch.api_key is None
+                and not patch.clear_api_key
+            ):
+                raise ValueError("Replace or explicitly clear the key when changing Bedrock hosts")
+            if route.base == (current.base_url or "").rstrip("/"):
+                base_url = current.base_url
         if current.provider_kind is ProviderKind.HY_DEFAULT and patch.base_url is not None:
             raise ValueError("HY default endpoint is managed by the product")
         if current.provider_kind is not ProviderKind.HY_DEFAULT and base_url:
@@ -650,7 +679,11 @@ class ModelProfileStore:
                 else current.embedding_base_url
             ),
         )
-        if embedding_provider_kind in {ProviderKind.HY_DEFAULT, ProviderKind.ANTHROPIC}:
+        if embedding_provider_kind in {
+            ProviderKind.HY_DEFAULT,
+            ProviderKind.ANTHROPIC,
+            ProviderKind.BEDROCK,
+        }:
             raise ValueError("embedding provider must be OpenAI-compatible, Ollama, or local ONNX")
         require_embedding_base_url(embedding_provider_kind, embedding_base_url)
         if (
@@ -870,7 +903,11 @@ class ModelProfileStore:
                 or version["secret_ref"] != expected_secret_ref
             ):
                 raise ModelProfileConflictError("model_profile_changed")
-            if profile.provider_kind not in {ProviderKind.OPENAI_COMPATIBLE, ProviderKind.OLLAMA}:
+            if profile.provider_kind not in {
+                ProviderKind.OPENAI_COMPATIBLE,
+                ProviderKind.OLLAMA,
+                ProviderKind.BEDROCK,
+            }:
                 raise ModelProfileUnavailableError("model_provider_not_supported")
             if profile.provider_kind is ProviderKind.OPENAI_COMPATIBLE and not expected_secret_ref:
                 raise ModelProfileUnavailableError("model_secret_required")
@@ -1174,6 +1211,14 @@ class ModelProfileStore:
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )
+
+
+def use_answer_schema(profile: ModelProfile) -> bool:
+    """Apply the current route policy even for profiles probed by older versions."""
+    return profile.capabilities.structured_output and (
+        profile.provider_kind is not ProviderKind.BEDROCK
+        or not bedrock_endpoint(profile.base_url, profile.model).prompted_json
+    )
 
 
 def disable_thinking_params(

@@ -24,7 +24,8 @@ Agent Memory - LLM Provider
     print(response.tokens_used)
 """
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, AsyncIterator, Optional, List
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
@@ -168,6 +169,8 @@ def _serialize_tool_calls(tool_calls_raw) -> Optional[List[Dict[str, Any]]]:
                     "arguments": getattr(fn, "arguments", "") if fn else "",
                 },
             })
+            if getattr(tc, "bedrock_replay", None):
+                result[-1]["bedrock_replay"] = tc.bedrock_replay
         except Exception as e:
             logger.warning(f"[llm] failed to serialize tool_call: {e}")
     return result or None
@@ -200,6 +203,8 @@ class LLMResponse:
     #   [{"id": "...", "type": "function", "function": {"name": "...", "arguments": "<json str>"}}]
     # 调用方应使用 tools.base.parse_tool_calls_from_json 解析
     tool_calls: Optional[List[Dict[str, Any]]] = None
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass
@@ -477,7 +482,8 @@ class LLMProvider:
             tool_choice=tool_choice,
         )
 
-    async def _chat_completions(
+    @asynccontextmanager
+    async def _chat_request(
         self,
         messages: List[Dict[str, Any]],
         *,
@@ -486,17 +492,20 @@ class LLMProvider:
         stop: Optional[List[str]] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Optional[Any] = None,
-    ) -> LLMResponse:
-        """OpenAI Chat Completions 的唯一实现。
-
-        All supported endpoints use the OpenAI-compatible Chat Completions API.
-        """
+    ):
+        """Hold a client lease and concurrency slot through the entire response."""
         try:
             from openai import AsyncOpenAI
         except ImportError:
             raise ImportError("openai is required. Install with: pip install openai")
 
         api_key, base_url = self._resolve_endpoint()
+        if self.config.llm.provider not in ("bedrock", "bedrock_mantle") and any(
+            "bedrock_replay" in call
+            for message in messages
+            for call in message.get("tool_calls") or []
+        ):
+            raise ValueError("Cannot forward signed Bedrock history to another provider")
         # complete()/complete_messages() already own the retry loop. Disable the
         # OpenAI SDK's hidden retries so one configured attempt maps to one HTTP
         # request and the configured timeout is actually observable.
@@ -513,7 +522,20 @@ class LLMProvider:
                 "max_retries": 0,
             }
             transport_factory = getattr(self.config, "http_transport_factory", None)
-            if callable(transport_factory):
+            if self.config.llm.provider in ("bedrock", "bedrock_mantle"):
+                import httpx
+                from hy_bedrock.transport import AsyncBedrockTransport
+
+                # Construct the final AWS request before signing each attempt.
+                client_options["api_key"] = api_key or "aws-sigv4"
+                client_options["http_client"] = httpx.AsyncClient(
+                    transport=AsyncBedrockTransport(
+                        base_url, iam=not api_key,
+                        inner=transport_factory() if callable(transport_factory) else None,
+                    ),
+                    follow_redirects=False,
+                )
+            elif callable(transport_factory):
                 import httpx
 
                 client_options["http_client"] = httpx.AsyncClient(
@@ -556,7 +578,7 @@ class LLMProvider:
         users[client] = users.get(client, 0) + 1
         try:
             async with llm_slot():
-                response = await client.chat.completions.create(**kwargs)
+                yield client, kwargs
         except Exception:
             # A failing call may belong to an already retired generation. Do
             # not evict a newer client created while that call was in flight.
@@ -581,8 +603,48 @@ class LLMProvider:
                     else:
                         retired.discard(client)
 
+    async def stream_messages(
+        self,
+        messages: List[Dict[str, Any]],
+        max_tokens: int = 500,
+        temperature: Optional[float] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+        audit_stage: Optional[str] = None,
+    ) -> AsyncIterator[Any]:
+        """Yield ChatCompletionChunk objects without replaying partial replies."""
+        with model_call_stage(audit_stage):
+            async with self._chat_request(
+                messages, max_tokens=max_tokens, temperature=temperature,
+                tools=tools, tool_choice=tool_choice,
+            ) as (client, kwargs):
+                stream = await client.chat.completions.create(**kwargs, stream=True)
+                self._total_calls += 1
+                async with stream:
+                    async for chunk in stream:
+                        if chunk.usage:
+                            self._total_tokens += chunk.usage.total_tokens or 0
+                        yield chunk
+
+    async def _chat_completions(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        max_tokens: int,
+        temperature: Optional[float] = None,
+        stop: Optional[List[str]] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+    ) -> LLMResponse:
+        async with self._chat_request(
+            messages, max_tokens=max_tokens, temperature=temperature, stop=stop,
+            tools=tools, tool_choice=tool_choice,
+        ) as (client, kwargs):
+            response = await client.chat.completions.create(**kwargs)
+
         msg, usage, _finish, _choices_count = self._extract_response(response)
         _reasoning_content, _reasoning_tokens = self._extract_reasoning(msg, usage)
+        prompt_details = getattr(usage, "prompt_tokens_details", None)
 
         return LLMResponse(
             content=msg.content or "",
@@ -595,6 +657,8 @@ class LLMProvider:
             choices_count=_choices_count,
             reasoning_content=_reasoning_content,
             reasoning_tokens=_reasoning_tokens,
+            cached_tokens=getattr(prompt_details, "cached_tokens", 0) or 0,
+            cache_write_tokens=getattr(prompt_details, "cache_write_tokens", 0) or 0,
             tool_calls=_serialize_tool_calls(getattr(msg, "tool_calls", None)),
         )
 

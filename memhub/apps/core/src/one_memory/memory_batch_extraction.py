@@ -5,8 +5,10 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from one_memory.bedrock import generation_transport
 from one_memory.http_client import create_async_client
 from one_memory.imports.models import EvidenceRecord
+from one_memory.memory_qa import _unfence
 from one_memory.model_profiles import (
     ModelProfileSnapshot,
     ProviderKind,
@@ -51,6 +53,7 @@ class MemoryBatchExtractor:
         if not records:
             return ()
         if profile.provider_kind not in {
+            ProviderKind.BEDROCK,
             ProviderKind.OLLAMA,
             ProviderKind.OPENAI_COMPATIBLE,
         }:
@@ -59,7 +62,7 @@ class MemoryBatchExtractor:
             raise MemoryBatchExtractionError("model_api_key_missing")
 
         records_by_id = {record.evidence_id: record for record in records}
-        payload = {
+        payload: dict[str, object] = {
             "model": profile.model,
             "temperature": 0.1,
             "messages": [
@@ -119,7 +122,7 @@ class MemoryBatchExtractor:
             async with create_async_client(
                 timeout=profile.timeout_seconds,
                 follow_redirects=False,
-                transport=self.transport,
+                transport=generation_transport(profile, api_key, self.transport),
             ) as client:
                 response = await client.post(
                     f"{base_url}/chat/completions",
@@ -150,7 +153,7 @@ def _parse_model_batch(body: dict[str, Any]) -> _ModelBatch:
     content = body["choices"][0]["message"]["content"]
     if not isinstance(content, str):
         raise TypeError("model content is not text")
-    raw = json.loads(content)
+    raw = json.loads(_unfence(content))
     if not isinstance(raw, dict) or not isinstance(raw.get("memories"), list):
         raise TypeError("model batch is not a memories object")
     memories = []

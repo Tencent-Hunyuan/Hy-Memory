@@ -6,6 +6,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EmbeddingSwitchConfirmDialog } from "./EmbeddingSwitchExperience";
 import {
+  endpointKey,
   presetForGeneration,
   validateGenerationModel,
 } from "./GenerationModelPrimitives";
@@ -213,7 +214,7 @@ export function OnboardingModelController({
         timeout_seconds: "",
         max_concurrency: "",
         context_window: "",
-        disable_thinking: true,
+        disable_thinking: preset?.provider !== "bedrock",
       };
       technicalTouched.current.clear();
       setSaved(null);
@@ -226,12 +227,19 @@ export function OnboardingModelController({
   }
 
   function input(): ModelProfileInput | null {
+    const hasKey = saved?.has_configured_api_key ?? saved?.has_api_key;
     const next: Partial<Record<keyof OnboardingModelDraft, string>> =
       validateGenerationModel(draft, {
         apiKey: draft.api_key,
         keyRequired:
-          draft.provider_kind !== "ollama" &&
-          !(saved?.has_configured_api_key ?? saved?.has_api_key),
+          draft.provider_kind === "bedrock"
+            ? Boolean(
+                saved?.provider_kind === "bedrock" &&
+                  hasKey &&
+                  endpointKey(saved.base_url ?? "") !==
+                    endpointKey(draft.base_url),
+              )
+            : draft.provider_kind !== "ollama" && !hasKey,
       });
     if (Object.keys(next).length) {
       setFields(next);
@@ -245,7 +253,11 @@ export function OnboardingModelController({
       provider_kind: draft.provider_kind,
       base_url: draft.base_url.trim(),
       api_key: draft.api_key.trim() || undefined,
-      disable_thinking: draft.disable_thinking,
+      disable_thinking:
+        draft.provider_kind !== "bedrock" && draft.disable_thinking,
+      ...(draft.provider_kind === "bedrock"
+        ? { output_token_parameter: "max_completion_tokens" }
+        : {}),
     };
     if (
       technicalTouched.current.has("timeout_seconds") &&
@@ -445,7 +457,7 @@ export function OnboardingModelController({
           ...PROVIDER_PRESETS.map((preset) => ({
             id: preset.id,
             label: preset.label,
-            keyRequired: preset.provider !== "ollama",
+            keyRequired: preset.provider === "openai_compatible",
             supported: true,
           })),
           {
