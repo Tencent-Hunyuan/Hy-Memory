@@ -151,7 +151,15 @@ def normalize_topic_assignments(value: Any) -> List[Dict[str, Any]]:
             role = "participant"
         raw_types = inline_types or raw.get("node_types") or raw.get("types") or []
         node_types = normalize_hierarchy_node_types(raw_types, len(names))
-        if raw_types and not valid_hierarchy_node_type_sequence(node_types):
+        # 未声明类型的旧路径由上一行补成 Topic → Facet → Facet…；占位序列里的重复
+        # facet 是 normalize_hierarchy_node_types 的既定约定，不该再拿"严格递增"
+        # 去校验它。否则本函数的输出再喂回来一次（strip_series_from_assignments
+        # 正是这么做的）就会被整条丢弃，三层及以上的旧路径在入库前静默消失。
+        if (
+            raw_types
+            and node_types != normalize_hierarchy_node_types([], len(names))
+            and not valid_hierarchy_node_type_sequence(node_types)
+        ):
             continue
         key = (
             subject.casefold(),
