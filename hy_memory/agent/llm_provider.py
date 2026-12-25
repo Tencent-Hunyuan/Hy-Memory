@@ -334,6 +334,21 @@ class LLMProvider:
             extra_body=llm.extra_body,
         )
     
+    def _attempt_budget(self) -> int:
+        """一次 LLM 调用最多发几次请求。
+
+        `max_retries` 的语义是"重试次数"（config.py 里注释即「最大重试次数」，
+        `MEMORY_LLM_MAX_RETRIES` 也是按这个语义暴露的）：0 表示不重试，但**不代表
+        不发请求**。此前直接把它当循环上界，配成 0 时一次请求都不发，调用方拿到的是
+        `LLM call failed after 0 attempt(s) ... last error: NoneType: None` ——
+        既没有任何 HTTP 交互，也无法从错误里看出真实原因。
+        """
+        try:
+            retries = int(self._llm_config.max_retries)
+        except (TypeError, ValueError):
+            retries = 0
+        return max(1, retries)
+
     def _resolve_temperature(self, temperature: Optional[float]) -> Optional[float]:
         """把调用点的 temperature 收敛到**配置**上。
 
@@ -378,7 +393,8 @@ class LLMProvider:
         """
         _last_exc: Optional[BaseException] = None
         _attempts: List[Dict[str, Any]] = []
-        for attempt in range(self._llm_config.max_retries):
+        _budget = self._attempt_budget()
+        for attempt in range(_budget):
             try:
                 if attempt == 0:
                     logger.debug(
@@ -429,20 +445,20 @@ class LLMProvider:
                 _last_exc = e
                 _attempts.append(_attempt_record(attempt + 1, e))
                 logger.warning(
-                    f"LLM call failed (attempt {attempt + 1}/{self._llm_config.max_retries}): "
+                    f"LLM call failed (attempt {attempt + 1}/{_budget}): "
                     f"{type(e).__name__}: {e}"
                 )
 
                 if not _is_retryable_llm_error(e):
                     break
 
-                if attempt < self._llm_config.max_retries - 1:
+                if attempt < _budget - 1:
                     delay = self._llm_config.retry_delay * (attempt + 1)
                     await asyncio.sleep(delay)
 
         # 所有重试都失败 —— 异常携带每一次 attempt 的错误（供上层落进 EXTRACT trace）
         raise _build_retry_error(
-            self._llm_config.max_retries, self._llm_config.model,
+            _budget, self._llm_config.model,
             self._llm_config.backend.value, _attempts, _last_exc,
         )
 
@@ -644,7 +660,8 @@ class LLMProvider:
         """
         _last_exc: Optional[BaseException] = None
         _attempts: List[Dict[str, Any]] = []
-        for attempt in range(self._llm_config.max_retries):
+        _budget = self._attempt_budget()
+        for attempt in range(_budget):
             try:
                 if attempt == 0:
                     logger.debug(
@@ -679,17 +696,17 @@ class LLMProvider:
                 _last_exc = e
                 _attempts.append(_attempt_record(attempt + 1, e))
                 logger.warning(
-                    f"LLM call failed (attempt {attempt + 1}/{self._llm_config.max_retries}): "
+                    f"LLM call failed (attempt {attempt + 1}/{_budget}): "
                     f"{type(e).__name__}: {e}"
                 )
                 if not _is_retryable_llm_error(e):
                     break
-                if attempt < self._llm_config.max_retries - 1:
+                if attempt < _budget - 1:
                     delay = self._llm_config.retry_delay * (attempt + 1)
                     await asyncio.sleep(delay)
 
         raise _build_retry_error(
-            self._llm_config.max_retries, self._llm_config.model,
+            _budget, self._llm_config.model,
             self._llm_config.backend.value, _attempts, _last_exc,
         )
 
