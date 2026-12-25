@@ -40,6 +40,7 @@ from .llm_provider import (
     _log_llm_content_enabled,
 )
 from ..config import MemoryConfig
+from ..models.memory import normalize_memory_tags
 
 logger = logging.getLogger(__name__)
 
@@ -847,7 +848,7 @@ class MemoryReconciler:
                                 content=meta.get("content", ""),
                                 layer=meta.get("layer"),
                                 owner=meta.get("owner") or "user",
-                                tags=list(meta.get("tags") or []),
+                                tags=normalize_memory_tags(meta.get("tags")),
                                 speculate=meta.get("speculate"),
                                 topic_paths=meta.get("topic_paths") or [],
                                 event_facet=meta.get("event_facet") or {},
@@ -945,7 +946,7 @@ class MemoryReconciler:
                         "content": meta.get("content", ""),
                         "owner": meta.get("owner") or "user",
                         "memory_at": _format_memory_at(current_time) if current_time else None,
-                        "tags": list(meta.get("tags") or []),
+                        "tags": normalize_memory_tags(meta.get("tags")),
                     }
                     if _structure_metadata_on and meta.get("topic_paths"):
                         item["topic_paths"] = meta["topic_paths"]

@@ -42,7 +42,7 @@ from ..core.workload import (
 from ..agent.mem_agent import MemAgent, ProcessMode
 from ..agent.reconciler import MemoryReconciler
 from ..agent.tools.basic_profile import upsert_basic_profile
-from ..models.memory import MemoryNode, MemoryLayer, MemoryStatus, SourceType
+from ..models.memory import MemoryNode, MemoryLayer, MemoryStatus, SourceType, normalize_memory_tags
 from ..data.vector_store import create_vector_store
 from ..data.vector_store_base import VectorStoreBase
 from ..utils.tracer import PipelineTracer, create_tracer
@@ -405,7 +405,7 @@ class MemoryWriter(WritePipeline):
             new_memories_meta.append({
                 "content": content,
                 "layer": "L2_FACT",
-                "tags": item.get("tags") or [],
+                "tags": normalize_memory_tags(item.get("tags")),
                 "owner": _norm_owner(item.get("owner")),
                 "topic_paths": item.get("topic_paths") or [],
                 "event_facet": item.get("event_facet") or {},
@@ -427,7 +427,7 @@ class MemoryWriter(WritePipeline):
             new_memories_meta.append({
                 "content": content,
                 "layer": "L2_FACT",
-                "tags": item.get("tags") or [],
+                "tags": normalize_memory_tags(item.get("tags")),
                 "owner": _norm_owner(item.get("owner")),
                 "topic_paths": item.get("topic_paths") or [],
                 "event_facet": item.get("event_facet") or {},
@@ -620,7 +620,7 @@ class MemoryWriter(WritePipeline):
                     valid_until = None
             out.append({
                 "content": content,
-                "tags": item.get("tags") or [],
+                "tags": normalize_memory_tags(item.get("tags")),
                 "valid_until": valid_until,
                 "owner": _norm_owner(item.get("owner")),
             })
