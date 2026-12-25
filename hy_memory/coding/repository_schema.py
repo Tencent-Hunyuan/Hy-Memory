@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS working_fact (
     derived_experience_ids TEXT NOT NULL DEFAULT '[]',
     status                 TEXT NOT NULL DEFAULT 'active',
     fact_chain_summary     TEXT NOT NULL DEFAULT '',
+    -- 结构化任务状态(JSON, 见 coding/fact_state.py)。statement 是它的渲染视图。
+    task_state             TEXT NOT NULL DEFAULT '',
     memory_at              INTEGER,
     created_at             TEXT NOT NULL
 );

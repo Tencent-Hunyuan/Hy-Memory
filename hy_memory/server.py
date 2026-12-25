@@ -410,11 +410,21 @@ class MemoryHTTPHandler(BaseHTTPRequestHandler):
                 base_url=llm_cfg.base_url or None,
                 timeout=10,
             )
-            resp = llm_client.chat.completions.create(
-                model=llm_cfg.model,
-                messages=[{"role": "user", "content": "hi"}],
-                max_tokens=1,
-            )
+            token_param = getattr(llm_cfg, "output_token_parameter", None) or "max_tokens"
+            if token_param not in ("max_tokens", "max_completion_tokens"):
+                token_param = "max_tokens"
+            create_kwargs: Dict[str, Any] = {
+                "model": llm_cfg.model,
+                "messages": [{"role": "user", "content": "hi"}],
+                token_param: 1,
+            }
+            extra_headers = getattr(llm_cfg, "extra_headers", None)
+            if extra_headers:
+                create_kwargs["extra_headers"] = dict(extra_headers)
+            extra_body = getattr(llm_cfg, "extra_body", None)
+            if extra_body:
+                create_kwargs["extra_body"] = dict(extra_body)
+            resp = llm_client.chat.completions.create(**create_kwargs)
             if resp.choices:
                 checks["llm"] = "ok"
             else:
