@@ -1,0 +1,9 @@
+{
+  "id": "hy-memory",
+  "name": "Hy-Memory",
+  "version": "0.1.1",
+  "minAppVersion": "1.12.3",
+  "description": "Browse local MemHub memories, embed a search in a note, and save a selection after review.",
+  "author": "u7-u7",
+  "isDesktopOnly": true
+}
