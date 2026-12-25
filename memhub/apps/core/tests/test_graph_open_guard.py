@@ -508,6 +508,27 @@ def test_a_core_killed_while_the_probe_runs_leaves_the_marker(tmp_path) -> None:
     assert marker is not None and marker["attempts"] == 1
 
 
+def test_marker_is_on_disk_before_startup_receipt_is_published(tmp_path) -> None:
+    """Once the startup receipt advertises ``graph_open``, the marker must already exist.
+
+    Otherwise a SIGKILL right after the receipt becomes visible leaves no
+    attempt marker on disk, so the next start never counts the crash.
+    """
+    graph = _graph(tmp_path)
+    guard = _guard(tmp_path, _StubProbe(tmp_path, "ok"))
+    observed: list[dict | None] = []
+    original_write_receipt = guard._write_startup_receipt
+
+    def spy_write_receipt(phase: str, budget_ms: int) -> None:
+        observed.append(_marker(tmp_path))
+        original_write_receipt(phase, budget_ms)
+
+    guard._write_startup_receipt = spy_write_receipt  # type: ignore[method-assign]
+    assert guard.open_at_startup(graph, switch_in_progress=False) == "opened"
+    assert len(observed) == 1
+    assert observed[0] is not None and observed[0]["attempts"] == 1
+
+
 # --- Core startup ----------------------------------------------------------------
 
 
