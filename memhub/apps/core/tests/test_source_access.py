@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from one_memory.imports import access as access_module
+from one_memory.imports import sqlite_access as sqlite_access_module
 from one_memory.imports.access import (
     AuthorizedSourceRoot,
     SourceAccessError,
@@ -766,3 +767,127 @@ def test_appending_to_an_authorized_file_keeps_the_creation_time_guard(tmp_path)
 
     with authorized.open_binary() as handle:
         assert handle.read() == b'{"safe":true}\n{"appended":true}\n'
+
+
+def _grant_sqlite_fixture(tmp_path, name: str):
+    root = tmp_path / "source"
+    root.mkdir()
+    grant = AuthorizedSourceRoot.grant(
+        source_id="fixture",
+        root=root,
+        user_confirmed=True,
+        home=tmp_path / "other-home",
+    )
+    return grant, root / name
+
+
+def test_reflink_clone_helper_copies_bytes_or_reports_unsupported(tmp_path) -> None:
+    """The helper either transfers the bytes or says the platform cannot.
+
+    On APFS and clone-capable Linux filesystems this runs the real kernel
+    path, so the content must match byte for byte; elsewhere it returns
+    False without a flaky expectation. Either way the read path falls back
+    safely, which the mirror tests above cover.
+    """
+    source_path = tmp_path / "source.bin"
+    target_path = tmp_path / "target.bin"
+    payload = os.urandom(1 << 20)
+    source_path.write_bytes(payload)
+
+    with source_path.open("rb") as source, target_path.open("wb") as target:
+        cloned = sqlite_access_module._reflink_clone_into(source, target)
+
+    assert isinstance(cloned, bool)
+    if cloned:
+        assert target_path.read_bytes() == payload
+
+
+def test_wal_mirror_reads_committed_rows_without_touching_the_host(tmp_path) -> None:
+    """A live WAL database is read through a mirror; the host stays intact.
+
+    The host stays open and in WAL mode while we read, so the mirror branch
+    runs: neither the main file nor the WAL may change byte-for-byte, no
+    matter whether the mirror was cloned or copied.
+    """
+    grant, database = _grant_sqlite_fixture(tmp_path, "live.db")
+    holder = sqlite3.connect(database)
+    try:
+        assert holder.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        holder.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)")
+        holder.execute("INSERT INTO messages VALUES (1, 'committed-while-live')")
+        holder.commit()
+        assert database.with_name(database.name + "-wal").exists()
+        main_bytes = database.read_bytes()
+        wal_bytes = database.with_name(database.name + "-wal").read_bytes()
+
+        source_file = grant.authorize_file(Path(database.name))
+        with open_sqlite_readonly(source_file) as connection:
+            rows = connection.execute("SELECT id, body FROM messages").fetchall()
+
+        assert [(row["id"], row["body"]) for row in rows] == [(1, "committed-while-live")]
+        assert database.read_bytes() == main_bytes
+        assert database.with_name(database.name + "-wal").read_bytes() == wal_bytes
+    finally:
+        holder.close()
+
+
+def test_wal_mirror_still_reads_when_cloning_is_unsupported(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """No reflink support must degrade to the plain copy, never to an error."""
+    grant, database = _grant_sqlite_fixture(tmp_path, "live.db")
+    monkeypatch.setattr(
+        sqlite_access_module,
+        "_reflink_clone_into",
+        lambda source, target: False,
+    )
+    holder = sqlite3.connect(database)
+    try:
+        assert holder.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        holder.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)")
+        holder.execute("INSERT INTO messages VALUES (1, 'committed-while-live')")
+        holder.commit()
+        assert database.with_name(database.name + "-wal").exists()
+
+        source_file = grant.authorize_file(Path(database.name))
+        with open_sqlite_readonly(source_file) as connection:
+            rows = connection.execute("SELECT id, body FROM messages").fetchall()
+
+        assert [(row["id"], row["body"]) for row in rows] == [(1, "committed-while-live")]
+    finally:
+        holder.close()
+
+
+def test_failed_clone_attempt_leaves_no_partial_bytes_behind(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """A clone that fails mid-flight must not poison the fallback copy.
+
+    The stand-in writes junk into the target before reporting failure, which
+    is what a partial kernel copy can do; the stream copy has to rewind and
+    restart so the parser only ever sees the real database image.
+    """
+
+    def poisoned_clone(source, target):
+        target.write(b"partial-garbage-from-a-failed-clone")
+        return False
+
+    grant, database = _grant_sqlite_fixture(tmp_path, "live.db")
+    monkeypatch.setattr(sqlite_access_module, "_reflink_clone_into", poisoned_clone)
+    holder = sqlite3.connect(database)
+    try:
+        assert holder.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        holder.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)")
+        holder.execute("INSERT INTO messages VALUES (1, 'committed-while-live')")
+        holder.commit()
+        assert database.with_name(database.name + "-wal").exists()
+
+        source_file = grant.authorize_file(Path(database.name))
+        with open_sqlite_readonly(source_file) as connection:
+            rows = connection.execute("SELECT id, body FROM messages").fetchall()
+
+        assert [(row["id"], row["body"]) for row in rows] == [(1, "committed-while-live")]
+    finally:
+        holder.close()

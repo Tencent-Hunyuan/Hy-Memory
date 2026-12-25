@@ -2,10 +2,12 @@ import os
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote
 
 from one_memory.imports.access import (
@@ -14,6 +16,88 @@ from one_memory.imports.access import (
     SourceAccessErrorCode,
     _same_file,
 )
+
+# copyfile.h: fcopyfile copies descriptor data and, with COPYFILE_CLONE,
+# shares the source's extents on APFS instead of writing them out again.
+_COPYFILE_DATA = 1 << 3
+_COPYFILE_CLONE = 1 << 24
+# uapi/linux/fs.h: FICLONE clones one descriptor's extents onto another.
+_FICLONE = 0x40049409
+_Fcopyfile = Callable[[int, int, None, int], int]
+_FCOPYFILE: _Fcopyfile | None = None
+
+
+def _macos_fcopyfile() -> _Fcopyfile | None:
+    """Resolve fcopyfile from libSystem, or None when it is unavailable."""
+    global _FCOPYFILE
+    if _FCOPYFILE is None:
+        try:
+            import ctypes
+
+            library = ctypes.CDLL(None, use_errno=True)
+            library.fcopyfile.argtypes = (
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            )
+            library.fcopyfile.restype = ctypes.c_int
+            _FCOPYFILE = library.fcopyfile
+        except (OSError, AttributeError, ImportError):
+            return None
+    return _FCOPYFILE
+
+
+def _reflink_clone_into(source: BinaryIO, target: BinaryIO) -> bool:
+    """Try to materialize target as a kernel clone of source.
+
+    Reopening a multi-gigabyte WAL database pays a full write of the main
+    file on every open; a clone shares the extents instead. Both call sites
+    pass freshly opened descriptors (offsets at zero, target empty), which
+    is what the platform calls require: fcopyfile clones from the current
+    offset rather than replacing the target, and on a filesystem without
+    clone support it silently performs a regular copy - so a True return
+    means the bytes are complete, not that extents are actually shared.
+
+    A False return may have left partial bytes in the target or moved the
+    descriptor offsets, so the caller must rewind and truncate before its
+    fallback copy. A source with no bytes needs no copy at all.
+    """
+    try:
+        source_fd = source.fileno()
+        target_fd = target.fileno()
+        if os.fstat(source_fd).st_size == 0:
+            return True
+    except (OSError, ValueError):
+        return False
+    if sys.platform == "darwin":
+        fcopyfile = _macos_fcopyfile()
+        if fcopyfile is None:
+            return False
+        return fcopyfile(source_fd, target_fd, None, _COPYFILE_DATA | _COPYFILE_CLONE) == 0
+    if sys.platform.startswith("linux"):
+        import fcntl
+
+        try:
+            fcntl.ioctl(target_fd, _FICLONE, source_fd)
+        except OSError:
+            return False
+        return True
+    return False
+
+
+def _copy_stream(source: BinaryIO, target: BinaryIO) -> None:
+    """Fill target with all of source, cloning when the platform allows it."""
+    if _reflink_clone_into(source, target):
+        return
+    # A failed attempt may have written partial bytes - through the kernel
+    # straight to the descriptor, or through this buffered layer - and may
+    # have moved either offset. Rewind both and empty the target before the
+    # plain copy restarts from zero.
+    source.seek(0)
+    target.seek(0)
+    target.truncate(0)
+    shutil.copyfileobj(source, target, length=1024 * 1024)
 
 
 @contextmanager
@@ -36,7 +120,7 @@ def open_sqlite_readonly(
             with tempfile.TemporaryDirectory(prefix="one-memory-sqlite-read-") as directory:
                 mirror = Path(directory) / "store.db"
                 with mirror.open("wb") as target:
-                    shutil.copyfileobj(source, target, length=1024 * 1024)
+                    _copy_stream(source, target)
                 _copy_sidecar(wal, mirror.with_name(mirror.name + "-wal"))
                 # Apply the copied WAL to the private mirror before exposing a
                 # cursor. Reading a live WAL directly can observe only the
@@ -106,7 +190,7 @@ def _copy_sidecar(source: Path, target: Path) -> None:
             raise SourceAccessError(SourceAccessErrorCode.NOT_REGULAR_FILE)
         with os.fdopen(descriptor, "rb") as payload, target.open("wb") as destination:
             descriptor = -1
-            shutil.copyfileobj(payload, destination, length=1024 * 1024)
+            _copy_stream(payload, destination)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
