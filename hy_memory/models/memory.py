@@ -497,6 +497,19 @@ class MemoryNode:
             except (ValueError, KeyError):
                 return default
 
+        def parse_layer(v):
+            # 已存储的 payload 可能带 v1/v2 旧编号（如 l6_identity），
+            # from_string 负责把它们映射到重编号后的层；直接用枚举值匹配会
+            # 落回默认层，把老数据静默降级成 L1 RAW。
+            if v is None:
+                return MemoryLayer.L1_RAW
+            if isinstance(v, MemoryLayer):
+                return v
+            try:
+                return MemoryLayer.from_string(str(v))
+            except (ValueError, KeyError):
+                return MemoryLayer.L1_RAW
+
         meta_tags_raw = data.get("meta_tags", [])
         meta_tags = []
         for t in meta_tags_raw:
@@ -516,7 +529,7 @@ class MemoryNode:
             source=data.get("source", "default") or "default",
             episode_id=data.get("episode_id", "") or "",
             owner=data.get("owner") or None,
-            layer=parse_enum(MemoryLayer, data.get("layer"), MemoryLayer.L1_RAW),
+            layer=parse_layer(data.get("layer")),
             content=data.get("content", ""),
             # memory_at: 优先读 memory_at，兼容旧 key created_at
             memory_at=parse_dt(data.get("memory_at") or data.get("created_at")),
