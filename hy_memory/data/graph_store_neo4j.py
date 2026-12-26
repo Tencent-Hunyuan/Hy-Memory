@@ -768,12 +768,15 @@ class Neo4jGraphStore(GraphStoreBase):
 
             # 清掉目标 user/agent scope 内真正的孤儿 Topic。旧实现无 scope
             # 条件，会在一次用户回填时删除全库其他 namespace 的历史孤儿节点。
-            topic_scope = (
-                f"{user_id}::{agent_id}" if agent_id else f"{user_id}::"
-            )
-            topic_condition = (
-                "t.isolation_key = $scope OR t.isolation_key STARTS WITH $prefix"
-            )
+            if agent_id:
+                topic_scope = f"{user_id}::{agent_id}"
+                topic_condition = (
+                    "t.isolation_key = $scope OR t.isolation_key STARTS WITH $prefix"
+                )
+                topic_params = {"scope": topic_scope, "prefix": topic_scope + "::"}
+            else:
+                topic_condition = "t.isolation_key STARTS WITH $prefix"
+                topic_params = {"prefix": f"{user_id}::"}
             # Memory 成员，只要仍有 SUBTOPIC_OF 子节点就必须保留。
             row = await self._run_single(
                 f"""
@@ -783,7 +786,7 @@ class Neo4jGraphStore(GraphStoreBase):
                 FOREACH (x IN orphans | DETACH DELETE x)
                 RETURN size(orphans) AS cnt
                 """,
-                {"scope": topic_scope, "prefix": topic_scope + "::"},
+                topic_params,
             )
             out["topics"] = int((row or {}).get("cnt") or 0)
             hierarchy_scope = (
@@ -811,7 +814,7 @@ class Neo4jGraphStore(GraphStoreBase):
                 FOREACH (x IN orphans | DETACH DELETE x)
                 RETURN size(orphans) AS cnt
                 """,
-                {"scope": topic_scope, "prefix": topic_scope + "::"},
+                topic_params,
             )
             out["entities"] = int((row or {}).get("cnt") or 0)
         except Exception as e:

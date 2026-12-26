@@ -179,6 +179,121 @@ class TestClearProjection:
         finally:
             await gs.close()
 
+    @pytest.mark.asyncio
+    async def test_clears_orphan_topics_and_entities_without_agent_id(self):
+        gs = await _store()
+        try:
+            m1 = MemoryNode(
+                user_id="u", agent_id="a1", session_id="s1",
+                layer=MemoryLayer.L2_FACT, content="fact 1",
+            )
+            m2 = MemoryNode(
+                user_id="u", agent_id="a2", session_id="s2",
+                layer=MemoryLayer.L2_FACT, content="fact 2",
+            )
+            schema = MemoryNode(
+                user_id="u", agent_id="a1", session_id="s1",
+                layer=MemoryLayer.L6_SCHEMA, content="schema",
+            )
+            other = MemoryNode(
+                user_id="u2", agent_id="a1", session_id="s1",
+                layer=MemoryLayer.L2_FACT, content="theirs",
+            )
+            for node in (m1, m2, schema, other):
+                await gs.upsert_memory_node(node)
+            await gs.add_topic_tag(m1.node_id, "health", m1.get_topic_scope_key())
+            await gs.add_topic_tag(m2.node_id, "work", m2.get_isolation_key())
+            await gs.add_topic_tag(schema.node_id, "shared_topic", schema.get_topic_scope_key())
+            await gs.add_topic_tag(other.node_id, "other_topic", other.get_topic_scope_key())
+            await gs.add_entity_mention(m1.node_id, "Tokyo", "GPE", m1.get_topic_scope_key())
+            await gs.add_entity_mention(m2.node_id, "Osaka", "GPE", m2.get_isolation_key())
+            await gs.add_entity_mention(schema.node_id, "Kyoto", "GPE", schema.get_topic_scope_key())
+            await gs.add_entity_mention(other.node_id, "Paris", "GPE", other.get_topic_scope_key())
+
+            res = await gs.clear_projection("u", None, layer="l2_fact")
+            assert res == {"memories": 2, "topics": 2, "entities": 2}
+
+            topics = await gs._run("MATCH (t:Topic) RETURN t.name;")
+            assert {row[0] for row in topics} == {"shared_topic", "other_topic"}
+            entities = await gs._run("MATCH (e:Entity) RETURN e.name;")
+            assert {row[0] for row in entities} == {"Kyoto", "Paris"}
+            memories = await gs._run("MATCH (m:Memory) RETURN m.user_id, m.layer;")
+            assert sorted(tuple(row) for row in memories) == [
+                ("u", "l6_schema"),
+                ("u2", "l2_fact"),
+            ]
+        finally:
+            await gs.close()
+
+    @pytest.mark.asyncio
+    async def test_agent_scope_does_not_match_sibling_agent_prefix(self):
+        gs = await _store()
+        try:
+            mine = MemoryNode(
+                user_id="u", agent_id="a", session_id="s1",
+                layer=MemoryLayer.L2_FACT, content="mine",
+            )
+            sibling = MemoryNode(
+                user_id="u", agent_id="a2", session_id="s1",
+                layer=MemoryLayer.L2_FACT, content="sibling",
+            )
+            for node in (mine, sibling):
+                await gs.upsert_memory_node(node)
+            await gs.add_topic_tag(mine.node_id, "health", mine.get_topic_scope_key())
+            await gs.add_topic_tag(sibling.node_id, "other", sibling.get_topic_scope_key())
+            await gs.add_entity_mention(mine.node_id, "Tokyo", "GPE", mine.get_topic_scope_key())
+            await gs.add_entity_mention(sibling.node_id, "Kyoto", "GPE", sibling.get_topic_scope_key())
+
+            res = await gs.clear_projection("u", "a", layer="l2_fact")
+            assert res == {"memories": 1, "topics": 1, "entities": 1}
+
+            topics = await gs._run("MATCH (t:Topic) RETURN t.name;")
+            assert {row[0] for row in topics} == {"other"}
+            entities = await gs._run("MATCH (e:Entity) RETURN e.name;")
+            assert {row[0] for row in entities} == {"Kyoto"}
+        finally:
+            await gs.close()
+
+    @pytest.mark.asyncio
+    async def test_neo4j_clear_projection_scopes_orphans_correctly(self):
+        from hy_memory.data.graph_store_neo4j import Neo4jGraphStore
+
+        calls = []
+        gs = Neo4jGraphStore(_cfg(tempfile.mkdtemp() + "/g"))
+
+        async def _fake_run_single(query, params=None):
+            calls.append((query, dict(params or {})))
+            return {"cnt": 0}
+
+        async def _fake_run_write(query, params=None):
+            return None
+
+        async def _fake_run(query, params=None):
+            return []
+
+        gs._run_single = _fake_run_single
+        gs._run_write = _fake_run_write
+        gs._run = _fake_run
+
+        await gs.clear_projection("u", None, layer="l2_fact")
+        user_topic_query, user_topic_params = next(c for c in calls if "(t:Topic)" in c[0])
+        user_entity_query, user_entity_params = next(c for c in calls if "(e:Entity)" in c[0])
+        assert "t.isolation_key STARTS WITH $prefix" in user_topic_query
+        assert "$scope" not in user_topic_query
+        assert user_topic_params == {"prefix": "u::"}
+        assert "e.isolation_key STARTS WITH $prefix" in user_entity_query
+        assert "$scope" not in user_entity_query
+        assert user_entity_params == {"prefix": "u::"}
+
+        calls.clear()
+        await gs.clear_projection("u", "a1", layer="l2_fact")
+        agent_topic_query, agent_topic_params = next(c for c in calls if "(t:Topic)" in c[0])
+        agent_entity_query, agent_entity_params = next(c for c in calls if "(e:Entity)" in c[0])
+        assert "t.isolation_key = $scope OR t.isolation_key STARTS WITH $prefix" in agent_topic_query
+        assert agent_topic_params == {"scope": "u::a1", "prefix": "u::a1::"}
+        assert "e.isolation_key = $scope OR e.isolation_key STARTS WITH $prefix" in agent_entity_query
+        assert agent_entity_params == {"scope": "u::a1", "prefix": "u::a1::"}
+
     def test_base_default_is_noop(self):
         """未实现该能力的后端不做任何事，不能抛。"""
         import inspect

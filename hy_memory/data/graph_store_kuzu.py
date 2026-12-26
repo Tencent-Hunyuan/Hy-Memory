@@ -1070,12 +1070,15 @@ class KuzuGraphStore(GraphStoreBase):
 
             # 仅清目标 user/agent scope 内的孤儿 Topic。不能让单用户回填
             # 顺手清理全库其他 namespace 的历史孤儿节点。
-            topic_scope = (
-                f"{user_id}::{agent_id}" if agent_id else f"{user_id}::"
-            )
-            topic_condition = (
-                "(t.isolation_key = $scope OR starts_with(t.isolation_key, $prefix))"
-            )
+            if agent_id:
+                topic_scope = f"{user_id}::{agent_id}"
+                topic_condition = (
+                    "(t.isolation_key = $scope OR starts_with(t.isolation_key, $prefix))"
+                )
+                topic_params = {"scope": topic_scope, "prefix": topic_scope + "::"}
+            else:
+                topic_condition = "starts_with(t.isolation_key, $prefix)"
+                topic_params = {"prefix": f"{user_id}::"}
             rows = await self._run(
                 f"""
                 MATCH (t:Topic)
@@ -1083,7 +1086,7 @@ class KuzuGraphStore(GraphStoreBase):
                   AND NOT EXISTS {{ MATCH (:Memory)-[:TAGGED_WITH]->(t) }}
                 RETURN count(t);
                 """,
-                {"scope": topic_scope, "prefix": topic_scope + "::"},
+                topic_params,
             )
             n = int(rows[0][0]) if rows else 0
             if n:
@@ -1094,7 +1097,7 @@ class KuzuGraphStore(GraphStoreBase):
                       AND NOT EXISTS {{ MATCH (:Memory)-[:TAGGED_WITH]->(t) }}
                     DETACH DELETE t;
                     """,
-                    {"scope": topic_scope, "prefix": topic_scope + "::"},
+                    topic_params,
                 )
             out["topics"] = n
 
@@ -1124,7 +1127,7 @@ class KuzuGraphStore(GraphStoreBase):
                       AND NOT EXISTS {{ MATCH (:Memory)-[:MENTIONS]->(e) }}
                     RETURN count(e);
                     """,
-                    {"scope": topic_scope, "prefix": topic_scope + "::"},
+                    topic_params,
                 )
                 ne = int(rows[0][0]) if rows else 0
                 if ne:
@@ -1135,7 +1138,7 @@ class KuzuGraphStore(GraphStoreBase):
                           AND NOT EXISTS {{ MATCH (:Memory)-[:MENTIONS]->(e) }}
                         DETACH DELETE e;
                         """,
-                        {"scope": topic_scope, "prefix": topic_scope + "::"},
+                        topic_params,
                     )
                 out["entities"] = ne
             except Exception as ee:
