@@ -372,3 +372,43 @@ def test_pinned_offline_sqlite_migration_hook(tmp_path):
         assert store._conn.execute("SELECT COUNT(*) FROM coding_memory_meta").fetchone()[0] == 0
     finally:
         store._conn.close()
+
+
+def test_chain_threads_by_files_escapes_like_wildcards(repositories, tmp_path):
+    cfg, _, opened = repositories
+    repo = create_chain_repository(cfg, str(tmp_path / "chain"), "u1|repo", 20)
+    opened.append(repo)
+    with repo.transaction():
+        for path in (
+            "src/user_store.py",
+            "src/userXstore.py",
+            "src/user-store.py",
+            "src/100%_done.py",
+            "src/100extra_done.py",
+            "src/a\\b.py",
+            "src/ab.py",
+            "src/missingXfile.py",
+        ):
+            repo.upsert_thread("feat/test", path, "f", 1, 3)
+
+    assert [row[1] for row in repo.threads_by_files(["user_store.py"])] == ["src/user_store.py"]
+    assert [row[1] for row in repo.threads_by_files(["100%_done.py"])] == ["src/100%_done.py"]
+    assert [row[1] for row in repo.threads_by_files(["a\\b.py"])] == ["src/a\\b.py"]
+    assert repo.threads_by_files(["missing_file.py"]) == []
+
+
+def test_chain_decorate_does_not_leak_wildcard_sibling_file(repositories, tmp_path):
+    cfg, _, opened = repositories
+    repo = create_chain_repository(cfg, str(tmp_path / "chain"), "u1|repo", 20)
+    opened.append(repo)
+    chain = HyCodeMem(str(tmp_path / "chain"), owner="u1|repo", repository=repo)
+    text = (
+        "user: 无关文件的改动\nassistant:\n"
+        "diff --git a/src/userXstore.py b/src/userXstore.py\n"
+        "--- a/src/userXstore.py\n+++ b/src/userXstore.py\n"
+        "@@ -1 +1 @@ def f\n-return 0\n+return 1\n"
+    )
+    assert chain.observe(text, {"branch": "feat/other"}) == 1
+
+    facts = [{"statement": "检查 user_store 逻辑", "files": ["user_store.py"]}]
+    assert chain.decorate(facts) == ("", [])
