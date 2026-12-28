@@ -331,31 +331,31 @@ class RecallConfig:
     """召回配置"""
 
     # 默认召回数量
-    default_limit: int = 10
-    max_limit: int = 100
+    default_limit: int = field(default_factory=lambda: _get_env_int("MEMORY_RECALL_DEFAULT_LIMIT", 10))
+    max_limit: int = field(default_factory=lambda: _get_env_int("MEMORY_RECALL_MAX_LIMIT", 100))
     default_limit_per_layer: int = 5
 
     # 评分权重
-    semantic_weight: float = 0.5
-    recency_weight: float = 0.3
-    importance_weight: float = 0.15
-    access_weight: float = 0.05
+    semantic_weight: float = field(default_factory=lambda: _get_env_float("MEMORY_RECALL_SEMANTIC_WEIGHT", 0.5))
+    recency_weight: float = field(default_factory=lambda: _get_env_float("MEMORY_RECALL_RECENCY_WEIGHT", 0.3))
+    importance_weight: float = field(default_factory=lambda: _get_env_float("MEMORY_RECALL_IMPORTANCE_WEIGHT", 0.15))
+    access_weight: float = field(default_factory=lambda: _get_env_float("MEMORY_RECALL_ACCESS_WEIGHT", 0.05))
 
     # 时间衰减
-    recency_decay_days: int = 30  # 衰减周期（天）
+    recency_decay_days: int = field(default_factory=lambda: _get_env_int("MEMORY_RECALL_DECAY_DAYS", 30))  # 衰减周期（天）
     recency_decay_factor: float = 0.9  # 衰减因子
 
     # Memory Strength（基于闲置时长的时间衰减排序）
     # strength = (1 + log(access_count)) * exp(-idle_days / tau)，乘进 normal 通道分数
-    strength_enabled: bool = False        # 总开关（默认关闭）：关闭时不做 strength 重排，也不回写 access
-    strength_tau: float = 180.0           # 衰减时间常数（天）
-    access_tracking_enabled: bool = True  # 搜索后是否回写 access_count / last_accessed_at（受总开关约束）
+    strength_enabled: bool = field(default_factory=lambda: _get_env_bool("MEMORY_RECALL_STRENGTH_ENABLED", False))  # 总开关（默认关闭）：关闭时不做 strength 重排，也不回写 access
+    strength_tau: float = field(default_factory=lambda: _get_env_float("MEMORY_RECALL_STRENGTH_TAU", 180.0))  # 衰减时间常数（天）
+    access_tracking_enabled: bool = field(default_factory=lambda: _get_env_bool("MEMORY_RECALL_ACCESS_TRACKING", True))  # 搜索后是否回写 access_count / last_accessed_at（受总开关约束）
 
     # Entity Store（独立 {collection}_entities collection）
     # 此开关**只控制写入侧**：开启后写入 L2_FACT 落库时自动抽 entity 刷 store。
     # 读侧共享流程可结合 graph entity 命中做候选加成；底层 entity collection 同时
     # 保留给写侧与迁移工具。
-    entity_store_enabled: bool = False    # 写入侧开关（默认关闭），env: MEMORY_ENTITY_STORE_ENABLED
+    entity_store_enabled: bool = field(default_factory=lambda: _get_env_bool("MEMORY_ENTITY_STORE_ENABLED", False))  # 写入侧开关（默认关闭），env: MEMORY_ENTITY_STORE_ENABLED
 
     # ── Episode（内部会话）──
     # 把跨 write 批次的"一件事"归到同一个 episode_id，读侧用它框出候选做加权。
@@ -452,17 +452,6 @@ class RecallConfig:
     min_score_threshold: float = 0.0
 
     def __post_init__(self):
-        self.default_limit = _get_env_int("MEMORY_RECALL_DEFAULT_LIMIT", 10)
-        self.max_limit = _get_env_int("MEMORY_RECALL_MAX_LIMIT", 100)
-        self.semantic_weight = _get_env_float("MEMORY_RECALL_SEMANTIC_WEIGHT", 0.5)
-        self.recency_weight = _get_env_float("MEMORY_RECALL_RECENCY_WEIGHT", 0.3)
-        self.importance_weight = _get_env_float("MEMORY_RECALL_IMPORTANCE_WEIGHT", 0.15)
-        self.access_weight = _get_env_float("MEMORY_RECALL_ACCESS_WEIGHT", 0.05)
-        self.recency_decay_days = _get_env_int("MEMORY_RECALL_DECAY_DAYS", 30)
-        self.strength_enabled = _get_env_bool("MEMORY_RECALL_STRENGTH_ENABLED", False)
-        self.strength_tau = _get_env_float("MEMORY_RECALL_STRENGTH_TAU", 180.0)
-        self.access_tracking_enabled = _get_env_bool("MEMORY_RECALL_ACCESS_TRACKING", True)
-        self.entity_store_enabled = _get_env_bool("MEMORY_ENTITY_STORE_ENABLED", False)
         if self.episode_gap_seconds is None:
             # 30 分钟：跨 write 但间隔不长 → 同一次讨论
             self.episode_gap_seconds = _get_env_float("MEMORY_EPISODE_GAP_SECONDS", 1800.0)
@@ -781,17 +770,14 @@ class TimeWindowConfig:
     """时间窗口配置"""
 
     # 滚动删除
-    enable_rolling_delete: bool = False
-    rolling_window_days: int = 90  # 滚动窗口（天）
+    enable_rolling_delete: bool = field(default_factory=lambda: _get_env_bool("MEMORY_ROLLING_DELETE", False))
+    rolling_window_days: int = field(default_factory=lambda: _get_env_int("MEMORY_ROLLING_WINDOW_DAYS", 90))  # 滚动窗口（天）
     rolling_check_interval: int = 3600  # 检查间隔（秒）
 
     # 按层配置不同的窗口
     layer_windows: Dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self):
-        self.enable_rolling_delete = _get_env_bool("MEMORY_ROLLING_DELETE", False)
-        self.rolling_window_days = _get_env_int("MEMORY_ROLLING_WINDOW_DAYS", 90)
-
         # 默认各层窗口
         if not self.layer_windows:
             self.layer_windows = {
@@ -808,16 +794,16 @@ class ExtractorConfig:
     """记忆提取器配置"""
 
     # 自动路由
-    enable_auto_routing: bool = True
+    enable_auto_routing: bool = field(default_factory=lambda: _get_env_bool("MEMORY_AUTO_ROUTING", True))
 
     # 自动提取
-    enable_auto_extract: bool = False
+    enable_auto_extract: bool = field(default_factory=lambda: _get_env_bool("MEMORY_AUTO_EXTRACT", False))
     extract_entities: bool = True  # 提取实体
     extract_summary: bool = True  # 提取摘要
     extract_profile: bool = True  # 提取画像
 
     # 提取阈值
-    min_content_length: int = 10  # 最小内容长度
+    min_content_length: int = field(default_factory=lambda: _get_env_int("MEMORY_MIN_CONTENT_LENGTH", 10))  # 最小内容长度
     summary_trigger_length: int = 500  # 触发摘要的长度
 
     # extract 时注入的历史上下文轮数（k 轮对话 = k*2 条 message）。
@@ -825,9 +811,6 @@ class ExtractorConfig:
     history_turns: int = None
 
     def __post_init__(self):
-        self.enable_auto_routing = _get_env_bool("MEMORY_AUTO_ROUTING", True)
-        self.enable_auto_extract = _get_env_bool("MEMORY_AUTO_EXTRACT", False)
-        self.min_content_length = _get_env_int("MEMORY_MIN_CONTENT_LENGTH", 10)
         if self.history_turns is None:
             self.history_turns = _get_env_int("MEMORY_EXTRACT_HISTORY_TURNS", 5)
 
@@ -1108,13 +1091,15 @@ class CacheConfig:
 class APIConfig:
     """API 配置"""
 
-    host: str = "0.0.0.0"
-    port: int = 8000
-    prefix: str = "/api/v1/memory"
+    host: str = field(default_factory=lambda: os.getenv("MEMORY_API_HOST", "0.0.0.0"))
+    port: int = field(default_factory=lambda: _get_env_int("MEMORY_API_PORT", 8000))
+    prefix: str = field(default_factory=lambda: os.getenv("MEMORY_API_PREFIX", "/api/v1/memory"))
 
     # 认证
-    enable_auth: bool = False
-    api_keys: List[str] = field(default_factory=list)
+    enable_auth: bool = field(default_factory=lambda: _get_env_bool("MEMORY_API_AUTH", False))
+    api_keys: List[str] = field(default_factory=lambda: [
+        k.strip() for k in os.getenv("MEMORY_API_KEYS", "").split(",") if k.strip()
+    ])
 
     # 限流
     enable_rate_limit: bool = False
@@ -1123,17 +1108,6 @@ class APIConfig:
     # CORS
     enable_cors: bool = True
     cors_origins: List[str] = field(default_factory=lambda: ["*"])
-
-    def __post_init__(self):
-        self.host = os.getenv("MEMORY_API_HOST", "0.0.0.0")
-        self.port = _get_env_int("MEMORY_API_PORT", 8000)
-        self.prefix = os.getenv("MEMORY_API_PREFIX", "/api/v1/memory")
-        self.enable_auth = _get_env_bool("MEMORY_API_AUTH", False)
-
-        # API Keys
-        api_keys_str = os.getenv("MEMORY_API_KEYS", "")
-        if api_keys_str:
-            self.api_keys = [k.strip() for k in api_keys_str.split(",")]
 
 
 @dataclass
@@ -1333,9 +1307,9 @@ class MemoryConfig:
 
     # 全局配置
     enable_graph: bool = False
-    enable_agent: bool = False
-    debug: bool = False
-    metrics_enabled: bool = True
+    enable_agent: bool = field(default_factory=lambda: _get_env_bool("MEMORY_ENABLE_AGENT", False))
+    debug: bool = field(default_factory=lambda: _get_env_bool("MEMORY_DEBUG", False))
+    metrics_enabled: bool = field(default_factory=lambda: _get_env_bool("MEMORY_METRICS", True))
     # LLM prompt 语言（client 默认值；env: MEMORY_LANGUAGE）。canonical 码见
     # hy_memory.prompts.SUPPORTED_LANGUAGES（en / zh-Hans / zh-Hant / ja / es / de /
     # pt / fr / ko / ru / id），也接受别名 zh、zh-CN → zh-Hans，zh-TW、zh-HK →
@@ -1353,9 +1327,6 @@ class MemoryConfig:
     def __post_init__(self):
         # enable_graph 跟随 mode 走：mode=ultra 时自动启用，无需独立环境变量
         # 保留 from_dict() 可显式覆盖
-        self.enable_agent = _get_env_bool("MEMORY_ENABLE_AGENT", False)
-        self.debug = _get_env_bool("MEMORY_DEBUG", False)
-        self.metrics_enabled = _get_env_bool("MEMORY_METRICS", True)
         if self.language is None:
             self.language = os.getenv("MEMORY_LANGUAGE", "").strip() or None
         from .prompts import normalize_language
