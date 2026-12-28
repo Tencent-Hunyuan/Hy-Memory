@@ -21,6 +21,7 @@ import pytest
 
 from hy_memory.client import HyMemoryClient
 from hy_memory.config import MemoryConfig
+from hy_memory.data.vector_store_base import VectorStoreBase
 from hy_memory.models.memory import MemoryLayer, MemoryNode, MemoryStatus
 
 DIMS = 16
@@ -180,6 +181,36 @@ def test_import_writes_back_every_node_with_its_id_and_vector(stores):
         assert item["embedding"] == pytest.approx(vectors[item["node_id"]], abs=1e-5)
     # Nothing of another user came along.
     assert _export(_client(target_config, target), "u2")["count"] == 0
+
+
+def test_evidence_chain_is_independent_of_the_stored_payload():
+    # FAISS 在内存中保留 payload。修改写入的节点或读回的副本都不应改变存储。
+    fact = _node("u1", "lives in Lyon", evidence_chain=["raw-1"])
+    payload = VectorStoreBase._node_to_payload(fact)
+    fact.evidence_chain.clear()
+    restored = VectorStoreBase._payload_to_node(payload)
+    assert restored.evidence_chain == ["raw-1"]
+    restored.evidence_chain.clear()
+    assert VectorStoreBase._payload_to_node(payload).evidence_chain == ["raw-1"]
+
+
+def test_evidence_survives_export_and_import(stores):
+    (source_config, source), (target_config, target) = stores
+    raw = [
+        _node("u1", "moved to Lyon", layer=MemoryLayer.L1_RAW),
+        _node("u1", "still in Lyon", layer=MemoryLayer.L1_RAW),
+    ]
+    evidence_ids = [node.node_id for node in raw]
+    fact = _node("u1", "lives in Lyon", evidence_chain=evidence_ids, evidence_count=2)
+    run(source.upsert_batch(raw))
+    run(source.upsert(fact))
+
+    exported = _export(_client(source_config, source), "u1")
+    imported = _import(_client(target_config, target), "u1", exported["nodes"])
+    assert imported["success"], imported
+    restored = run(target.get_by_id(fact.node_id))
+    assert restored.evidence_chain == evidence_ids
+    assert restored.evidence_count == 2
 
 
 def test_a_node_without_its_vector_is_re_embedded(stores):
