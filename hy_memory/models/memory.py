@@ -556,7 +556,7 @@ class MemoryNode:
             # 出处
             source_session_id=data.get("source_session_id", ""),
             source_turn_index=data.get("source_turn_index"),
-            evidence_chain=data.get("evidence_chain", []),
+            evidence_chain=list(data.get("evidence_chain") or []),
             # 扩展
             custom=data.get("custom", {}),
             tags=data.get("tags", []) or [],
