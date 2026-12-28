@@ -168,12 +168,17 @@ class ChromaVectorStore(VectorStoreBase):
             documents.append(node.content)
 
         def _upsert_batch():
-            self._collection.upsert(
-                ids=ids,
-                embeddings=embeddings,
-                metadatas=metadatas,
-                documents=documents,
-            )
+            # Chroma limits the number of records in a single request.
+            # Backups and clones can contain more than this limit.
+            batch_size = self._client.get_max_batch_size()
+            for start in range(0, len(ids), batch_size):
+                end = start + batch_size
+                self._collection.upsert(
+                    ids=ids[start:end],
+                    embeddings=embeddings[start:end],
+                    metadatas=metadatas[start:end],
+                    documents=documents[start:end],
+                )
 
         await _run_in_vdb_pool(_upsert_batch)
         return [n.node_id for n in valid_nodes]
