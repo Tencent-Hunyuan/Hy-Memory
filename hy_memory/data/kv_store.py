@@ -184,9 +184,12 @@ class KVStore:
         ttl = ttl if ttl is not None else self.config.default_ttl
         
         if self.config.backend == "memory":
-            # 检查大小限制
-            if len(self._memory_store) >= self.config.max_size:
+            # 覆盖已有键不需要新槽位；容量满时先清理过期键，再拒绝新增。
+            if full_key not in self._memory_store and len(self._memory_store) >= self.config.max_size:
                 self._evict_expired()
+                if len(self._memory_store) >= self.config.max_size:
+                    logger.warning(f"KVStore capacity reached ({self.config.max_size}); refusing key {key}")
+                    return False
             
             expires_at = None
             if ttl > 0:
