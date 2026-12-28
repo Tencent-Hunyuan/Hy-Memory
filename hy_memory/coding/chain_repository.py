@@ -33,6 +33,11 @@ CREATE INDEX IF NOT EXISTS ix_sym_name ON repo_symbol(name);
 """
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so file names are matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class ChainRepository(Protocol):
     """Atomic version-chain writes and owner-scoped reads, without vector access."""
 
@@ -231,9 +236,10 @@ class RelationalChainRepository:
         with self._lock:
             return self._execute(
                 f"SELECT id,file,symbol,lo,hi,n_rounds FROM thread WHERE owner=? "
-                f"AND (file IN ({marks}) OR " + " OR ".join("file LIKE ?" for _ in files)
+                f"AND (file IN ({marks}) OR "
+                + " OR ".join("file LIKE ? ESCAPE '\\'" for _ in files)
                 + ") ORDER BY updated_at",
-                (self.owner, *files, *(f"%/{file}" for file in files)),
+                (self.owner, *files, *(f"%/{_escape_like(file)}" for file in files)),
             ).fetchall()
 
     def all_threads(self) -> List[tuple]:
