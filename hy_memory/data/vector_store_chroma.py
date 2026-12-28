@@ -23,9 +23,6 @@ from ..config import MemoryConfig
 from ..utils.async_executor import run_in_executor_guarded
 from .vector_store_base import VectorStoreBase, passes_created_after
 
-# created_after 走 post-filter，先按倍数扩池再过滤，避免过滤后不够 limit
-_CREATED_AFTER_POOL_MULTIPLIER = 4
-
 logger = logging.getLogger(__name__)
 
 # VDB 独立线程池（不与 Graph/SQLite 竞争）
@@ -332,16 +329,18 @@ class ChromaVectorStore(VectorStoreBase):
         else:
             where = {"$and": where_conditions}
 
-        # created_after 走 post-filter：语义是「事件时间 memory_at 优先，为空才回退
-        # gmt_created」，而 Chroma 的 where DSL 表达不了 null 判断（本后端把空值写成
-        # `""`，`$gte` 对空串无意义）。改为扩池召回后在 Python 侧精确过滤。
-        _n_results = limit * _CREATED_AFTER_POOL_MULTIPLIER if created_after else limit
-
+        # created_after cannot use Chroma's where DSL because empty metadata is
+        # stored as "". A fixed-size candidate pool can exclude every newer match
+        # before post-filtering, so limit only after applying the time predicate.
         def _query():
+            n_results = limit
+            if created_after:
+                matching = self._collection.get(where=where, include=[])
+                n_results = max(1, len(matching["ids"]))
             return self._collection.query(
                 query_embeddings=[query_embedding],
                 where=where,
-                n_results=_n_results,
+                n_results=n_results,
                 include=["metadatas", "documents", "distances"],
             )
 
