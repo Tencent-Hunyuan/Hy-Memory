@@ -637,9 +637,14 @@ class VectorStoreBase(ABC):
         isolation_keys: Optional[List[str]] = None,
         include_sources: Optional[List[str]] = None,
         exclude_sources: Optional[List[str]] = None,
+        user_ids: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Full-text keyword search via payload text index.
+
+        Like search(), exact isolation keys take precedence over user filters.
+        A non-empty user_ids list takes precedence over the legacy user_id.
+        Apply the filter before selecting the global top_k.
 
         Returns results in the same format as search():
             [{"node_id": ..., "score": ..., "node": MemoryNode}, ...]

@@ -2094,6 +2094,7 @@ class QdrantVectorStore(VectorStoreBase):
         isolation_keys: Optional[List[str]] = None,
         include_sources: Optional[List[str]] = None,
         exclude_sources: Optional[List[str]] = None,
+        user_ids: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         关键词检索。
@@ -2140,6 +2141,10 @@ class QdrantVectorStore(VectorStoreBase):
         elif isolation_key:
             must_conditions.append(
                 FieldCondition(key="isolation_key", match=MatchValue(value=isolation_key))
+            )
+        elif user_ids:
+            must_conditions.append(
+                FieldCondition(key="user_id", match=MatchAny(any=user_ids))
             )
         elif user_id:
             must_conditions.append(
@@ -2263,6 +2268,7 @@ class QdrantVectorStore(VectorStoreBase):
                     continue
                 query_filter = self._build_search_filter(
                     user_id=request.pop("user_id", None),
+                    user_ids=request.pop("user_ids", None),
                     agent_ids=request.pop("agent_ids", None),
                     include_sources=request.pop("include_sources", None),
                     exclude_sources=request.pop("exclude_sources", None),

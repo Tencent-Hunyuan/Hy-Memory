@@ -681,6 +681,7 @@ class ChromaVectorStore(VectorStoreBase):
         isolation_keys: Optional[List[str]] = None,
         include_sources: Optional[List[str]] = None,
         exclude_sources: Optional[List[str]] = None,
+        user_ids: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Chroma 不支持原生 BM25 / sparse 检索 —— 不提供关键词通道。
