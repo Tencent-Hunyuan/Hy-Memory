@@ -1579,8 +1579,9 @@ class BaseReadPipeline(ReadPipeline):
             # BM25 shares the dense scope and source filters for both normal and
             # episode recall. Keep the scalar argument for single-user stores.
             keyword_kwargs = {**search_kwargs, "agent_ids": kw_agent_ids}
-            if len(keyword_kwargs["user_ids"] or []) < 2:
-                scoped_users = keyword_kwargs.pop("user_ids")
+            scoped_users = keyword_kwargs["user_ids"]
+            if not scoped_users or (len(scoped_users) == 1 and scoped_users[0]):
+                keyword_kwargs.pop("user_ids")
                 keyword_kwargs["user_id"] = scoped_users[0] if scoped_users else kw_user_id
 
             # Parallel recall tasks
