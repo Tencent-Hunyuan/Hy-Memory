@@ -113,6 +113,7 @@ def _row_to_fact(row: Mapping[str, Any]) -> WorkingFact:
         # 老库刚 ADD COLUMN 时可能取不到这一列，用 keys() 兜一下
         fact_chain_summary=(row["fact_chain_summary"] or ""
                             if "fact_chain_summary" in row.keys() else ""),
+        task_state=(row["task_state"] or "" if "task_state" in row.keys() else ""),
         memory_at=_from_epoch(row["memory_at"]),
         created_at=_parse_dt(row["created_at"]),
     )
@@ -366,8 +367,8 @@ class RelationalMemoryRepository(MemoryRepository):
                     fact_id, user_id, agent_id, session_id, workspace_id, branch,
                     source, statement, files, subject, details,
                     fact_link, derived_experience_ids,
-                    status, fact_chain_summary, memory_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, fact_chain_summary, task_state, memory_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(fact_id) DO UPDATE SET
                     user_id                = excluded.user_id,
                     agent_id               = excluded.agent_id,
@@ -383,6 +384,7 @@ class RelationalMemoryRepository(MemoryRepository):
                     derived_experience_ids = excluded.derived_experience_ids,
                     status                 = excluded.status,
                     fact_chain_summary     = excluded.fact_chain_summary,
+                    task_state             = excluded.task_state,
                     memory_at              = excluded.memory_at
                 """,
                 (
@@ -396,6 +398,7 @@ class RelationalMemoryRepository(MemoryRepository):
                     json.dumps(fact.derived_experience_ids, ensure_ascii=False),
                     fact.status,
                     fact.fact_chain_summary or "",
+                    fact.task_state or "",
                     _to_epoch(fact.memory_at),
                     (fact.created_at or datetime.utcnow()).isoformat(),
                 ),

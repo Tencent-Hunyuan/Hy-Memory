@@ -55,3 +55,31 @@ def test_get_embeddings_reconstructs_upserted_and_updated_vectors(tmp_path):
             await store.close()
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+async def test_get_embeddings_after_payload_edit_and_reembed(tmp_path, reopen):
+    config = _config(tmp_path)
+    store = FaissVectorStore(config)
+    await store.initialize()
+    try:
+        node = MemoryNode(
+            user_id="u1", layer=MemoryLayer.L2_FACT, content="original",
+            embedding=[1.0, 0.0, 0.0, 0.0],
+        )
+        await store.upsert(node)
+        edited = [0.0, 1.0, 0.0, 0.0]
+        assert await store.update_payload(node.node_id, {"content": "edited", "embedding": edited})
+        latest = [0.0, 0.0, 1.0, 0.0]
+        assert await store.update_embedding(node.node_id, latest)
+        if reopen:
+            await store.close()
+            store = FaissVectorStore(config)
+            await store.initialize()
+
+        listed = await store.list_by_user("u1")
+        assert listed[0].embedding == pytest.approx(latest)
+        got = await store.get_embeddings([node.node_id])
+        assert got[node.node_id] == pytest.approx(latest)
+    finally:
+        await store.close()
