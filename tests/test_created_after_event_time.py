@@ -192,9 +192,12 @@ async def test_chroma_created_after_scans_past_filtered_top_n(tmp_path):
         assert [hit["node_id"] for hit in hits] == ["new"]
 
         # An ordinary similarity search keeps its original candidate limit and
-        # still returns the closest memory regardless of its event timestamp.
+        # still returns an older, closer memory regardless of its event timestamp.
+        # The four old embeddings deliberately tie; Chroma does not guarantee
+        # which equally-scored node wins when limit=1.
         unfiltered = await store.search(query_embedding=query, user_id="u1", limit=1)
-        assert [hit["node_id"] for hit in unfiltered] == ["old_3"]
+        assert len(unfiltered) == 1
+        assert unfiltered[0]["node_id"] in {f"old_{i}" for i in range(4)}
     finally:
         await store.close()
 
