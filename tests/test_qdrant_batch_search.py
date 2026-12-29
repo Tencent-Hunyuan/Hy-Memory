@@ -106,7 +106,7 @@ async def test_keyword_search_batch_uses_one_qdrant_rpc(monkeypatch):
         {
             "query": "beta",
             "top_k": 40,
-            "user_id": "u1",
+            "user_ids": ["u1", "u2"],
             "layers": [MemoryLayer.L2_FACT],
             "status_filter": [MemoryStatus.ACTIVE],
             "only_latest": True,
@@ -118,3 +118,6 @@ async def test_keyword_search_batch_uses_one_qdrant_rpc(monkeypatch):
     _collection, queries = store._client.calls[0]
     assert [query.limit for query in queries] == [60, 40]
     assert all(query.using == "bm25" for query in queries)
+    assert queries[0].filter.must[0].match.value == "u1"
+    assert queries[1].filter.must[0].key == "user_id"
+    assert queries[1].filter.must[0].match.any == ["u1", "u2"]

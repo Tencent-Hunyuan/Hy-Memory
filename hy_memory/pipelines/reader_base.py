@@ -1570,11 +1570,19 @@ class BaseReadPipeline(ReadPipeline):
                 # the dedicated L3 pool below or exact parent-id lookup.
                 _normal_layers = [MemoryLayer.L2_FACT, MemoryLayer.L4_IDENTITY]
 
-            # Determine user_id and agent_ids for keyword search
+            # Clause and tag lookups still take a single user.
             kw_user_id = request.user_id or (request.user_ids[0] if request.user_ids else "")
             kw_agent_ids = request.agent_ids if request.agent_ids else (
                 [request.agent_id] if request.agent_id else None
             )
+
+            # BM25 shares the dense scope and source filters for both normal and
+            # episode recall. Keep the scalar argument for single-user stores.
+            keyword_kwargs = {**search_kwargs, "agent_ids": kw_agent_ids}
+            scoped_users = keyword_kwargs["user_ids"]
+            if not scoped_users or (len(scoped_users) == 1 and scoped_users[0]):
+                keyword_kwargs.pop("user_ids")
+                keyword_kwargs["user_id"] = scoped_users[0] if scoped_users else kw_user_id
 
             # Parallel recall tasks
             # 召回池纳入 SUPERSEDED（被取代的旧节点）+ only_latest=False：
@@ -1598,15 +1606,10 @@ class BaseReadPipeline(ReadPipeline):
                     vector_store,
                     query=query_lemmatized,
                     top_k=vdb_kw_limit,
-                    user_id=kw_user_id,
-                    agent_ids=kw_agent_ids,
-                    isolation_key=search_kwargs.get("isolation_key", ""),
-                    isolation_keys=search_kwargs.get("isolation_keys"),
                     layers=_normal_layers,
                     status_filter=_recall_status,
                     only_latest=False,
-                    include_sources=request.include_sources,
-                    exclude_sources=request.exclude_sources,
+                    **keyword_kwargs,
                 ),
                 # Profile VDB recall：L0 是 user-level，只按 user_ids 搜索，不携带
                 # agent/session isolation。历史 agent-level 多链在结果解包后折叠为一条。
@@ -1670,13 +1673,10 @@ class BaseReadPipeline(ReadPipeline):
                     vector_store,
                     query=query_lemmatized,
                     top_k=episode_pool_limit,
-                    user_id=kw_user_id,
-                    agent_ids=kw_agent_ids,
-                    isolation_key=search_kwargs.get("isolation_key", ""),
-                    isolation_keys=search_kwargs.get("isolation_keys"),
                     layers=[MemoryLayer.L3_SUMMARY],
                     status_filter=[MemoryStatus.ACTIVE],
                     only_latest=True,
+                    **keyword_kwargs,
                 ))
 
             # Channel 3: Graph 正路（only if graph_store available）
