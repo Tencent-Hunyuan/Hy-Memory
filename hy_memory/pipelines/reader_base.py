@@ -3469,6 +3469,7 @@ class BaseReadPipeline(ReadPipeline):
                     "score": float(display_score),
                     "user_id": (getattr(node, "user_id", "") if node else "") or "",
                     "agent_id": (getattr(node, "agent_id", "") if node else "") or "",
+                    "session_id": (getattr(node, "session_id", "") if node else "") or "",
                     "access_count": getattr(node, "access_count", 0) if node else 0,
                     "owner": getattr(node, "owner", None) if node else None,
                     "speculate": speculate,

@@ -213,6 +213,23 @@ def test_refusals_write_nothing(stores):
     assert _export(target_client, "u1")["count"] == 1
 
 
+@pytest.mark.parametrize("embedding", [
+    1, "1" * DIMS, [None] * DIMS, ["invalid"] * DIMS,
+    [float("inf")] * DIMS, [float("nan")] * DIMS,
+])
+def test_import_refuses_invalid_embeddings_before_touching_the_store(embedding):
+    config = MemoryConfig.from_dict({"vector_store": {"embedding_dims": DIMS}})
+    # The second row must fail validation before even checking the destination.
+    client = _client(config, None)
+    first = _node("u1", "first").to_dict()
+    second = dict(_node("u1", "second").to_dict(), embedding=embedding)
+    result = _import(client, "u1", [first, second])
+    assert result["success"] is False
+    assert result["imported_count"] == 0
+    assert "embedding" in result["error_message"]
+    assert client._embed_service.calls == []
+
+
 def test_a_failed_write_is_rolled_back(stores):
     (source_config, source), (target_config, target) = stores
     _seed(source)

@@ -5,7 +5,8 @@ from contextlib import contextmanager
 from ..config import BusinessStoreConfig
 from .relational_repository import RelationalMemoryRepository
 from .repository_schema import (
-    _CREATE_TABLE_SQL, _CREATE_FACT_TABLE_SQL, _CREATE_TRACE_TABLE_SQL, _CREATE_INDEX_SQL,
+    _CREATE_TABLE_SQL, _CREATE_FACT_TABLE_SQL, _CREATE_TRACE_TABLE_SQL,
+    _CREATE_INDEX_SQL, _ADDED_COLUMNS,
 )
 
 SCHEMA_VERSION = 1
@@ -95,6 +96,12 @@ class PostgresMemoryRepository(RelationalMemoryRepository):
                     "memory_at        INTEGER", "memory_at        BIGINT"
                 ).replace("memory_at              INTEGER", "memory_at              BIGINT")
                 execute_schema(self._conn, ddl.replace("REAL", "DOUBLE PRECISION"))
+                for table, columns in _ADDED_COLUMNS.items():
+                    for name, column_ddl in columns.items():
+                        pg_ddl = column_ddl.replace("INTEGER", "BIGINT").replace("REAL", "DOUBLE PRECISION")
+                        self._conn.execute(
+                            f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {pg_ddl}"
+                        )
                 for statement in _CREATE_INDEX_SQL:
                     self._conn.execute(statement)
             self._trace_conn = connect_postgres(self.settings)
