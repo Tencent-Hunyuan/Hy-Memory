@@ -157,6 +157,52 @@ class TestFilterHitsByCreatedAfter:
 # ================================================================
 
 @pytest.mark.asyncio
+async def test_chroma_created_after_scans_past_filtered_top_n(tmp_path):
+    """Post-filtering must not discard recent memories before Chroma sees them."""
+    from hy_memory.config import MemoryConfig, VectorStoreConfig
+    from hy_memory.data.vector_store_chroma import ChromaVectorStore
+
+    cfg = MemoryConfig()
+    cfg.vector_store = VectorStoreConfig(
+        provider="chroma",
+        persist_directory=str(tmp_path),
+        collection_name="test_created_after_pool",
+        embedding_dims=4,
+    )
+    store = ChromaVectorStore(cfg)
+    await store.initialize()
+    try:
+        # With limit=1 the old four-result pool contains only these older,
+        # closer matches, so the relevant newer memory is never post-filtered.
+        for i in range(4):
+            await store.upsert(MemoryNode(
+                node_id=f"old_{i}", user_id="u1", content="old",
+                layer=MemoryLayer.L2_FACT, memory_at=LAST_YEAR,
+                gmt_created=NOW, embedding=[1.0, 0.0, 0.0, 0.0],
+            ))
+        await store.upsert(MemoryNode(
+            node_id="new", user_id="u1", content="new",
+            layer=MemoryLayer.L2_FACT, memory_at=NOW, gmt_created=NOW,
+            embedding=[0.9, 0.1, 0.0, 0.0],
+        ))
+        query = [1.0, 0.0, 0.0, 0.0]
+        hits = await store.search(
+            query_embedding=query, user_id="u1", limit=1, created_after=CUTOFF,
+        )
+        assert [hit["node_id"] for hit in hits] == ["new"]
+
+        # An ordinary similarity search keeps its original candidate limit and
+        # still returns an older, closer memory regardless of its event timestamp.
+        # The four old embeddings deliberately tie; Chroma does not guarantee
+        # which equally-scored node wins when limit=1.
+        unfiltered = await store.search(query_embedding=query, user_id="u1", limit=1)
+        assert len(unfiltered) == 1
+        assert unfiltered[0]["node_id"] in {f"old_{i}" for i in range(4)}
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
 async def test_qdrant_filters_on_event_time_end_to_end(tmp_path):
     """Qdrant 侧下推过滤的真实行为（嵌套 should + IsNullCondition）。
 
