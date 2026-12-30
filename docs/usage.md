@@ -84,7 +84,7 @@ client = HyMemoryClient.from_config({
 一致；环境变量方式则统一使用 `MEMORY_EMBEDDING_DIMS`。
 
 支持的向量后端为 `chroma`、`qdrant`、`faiss`。Graph 后端通常使用
-`kuzu` 或 `neo4j`。
+`kuzu`、`neo4j`、`memgraph` 或 `hydradb`。
 
 ## Client API
 

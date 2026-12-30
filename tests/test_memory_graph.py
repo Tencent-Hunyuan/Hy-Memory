@@ -1388,7 +1388,7 @@ class TestNeo4jCypherGuards:
 # Neo4j 连接信息从 env 取，取不到就 skip（CI 无实例时不阻塞）：
 #   HY_TEST_NEO4J_URL / HY_TEST_NEO4J_USER / HY_TEST_NEO4J_PASSWORD
 
-_BACKENDS = ["kuzu", "neo4j"]
+_BACKENDS = ["kuzu", "neo4j", "hydradb"]
 
 
 def _neo4j_conn():
@@ -1397,6 +1397,16 @@ def _neo4j_conn():
         os.getenv("HY_TEST_NEO4J_URL", ""),
         os.getenv("HY_TEST_NEO4J_USER", "neo4j"),
         os.getenv("HY_TEST_NEO4J_PASSWORD", ""),
+    )
+
+
+def _hydradb_conn():
+    import os
+    return (
+        os.getenv("HY_TEST_HYDRADB_URL", ""),
+        os.getenv("HY_TEST_HYDRADB_USER", "hydradb"),
+        os.getenv("HY_TEST_HYDRADB_PASSWORD", ""),
+        os.getenv("HY_TEST_HYDRADB_DATABASE", "default"),
     )
 
 
@@ -1415,6 +1425,26 @@ async def _make_graph_store(backend: str, tmp_path, suffix: str):
         await gs.initialize()
         if not getattr(gs, "_available", False):
             pytest.skip("Kuzu unavailable in this environment")
+        return gs
+
+    if backend == "hydradb":
+        url, user, pwd, database = _hydradb_conn()
+        if not url or not pwd:
+            pytest.skip(
+                "HydraDB 未配置：设 HY_TEST_HYDRADB_URL / HY_TEST_HYDRADB_PASSWORD 后才跑"
+            )
+        from hy_memory.data.graph_store_hydradb import HydraDBGraphStore
+
+        cfg.graph_store = GraphStoreConfig(
+            provider="hydradb", url=url, username=user, password=pwd,
+            database=database,
+        )
+        gs = HydraDBGraphStore(cfg)
+        try:
+            await gs.initialize()
+        except Exception as e:
+            pytest.skip(f"HydraDB unreachable: {e}")
+        await _wipe_hydradb(gs)
         return gs
 
     url, user, pwd = _neo4j_conn()
@@ -1443,6 +1473,11 @@ async def _wipe_neo4j(gs) -> None:
             await gs._run_write(f"MATCH (n:{label}) DETACH DELETE n")
         except Exception:
             pass
+
+
+async def _wipe_hydradb(gs) -> None:
+    for label in ("Memory", "Topic", "HierarchyTopic", "Entity", "VdbRef", "User"):
+        await gs._run_write(f"MATCH (n:{label}) DETACH DELETE n")
 
 
 @pytest.mark.asyncio

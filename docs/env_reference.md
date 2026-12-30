@@ -72,12 +72,18 @@ sparse/BM25 候选。
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `MEMORY_ENABLE_GRAPH` | `false` | 只在 pro 生效；lite 强制关，ultra 强制开 |
-| `MEMORY_GRAPH_PROVIDER` | `kuzu` | `kuzu` / `neo4j` |
+| `MEMORY_GRAPH_PROVIDER` | `kuzu` | `kuzu` / `neo4j` / `memgraph` / `hydradb` |
 | `MEMORY_GRAPH_DB_PATH` | `{DATA_DIR}/data/kuzu_db` | Kuzu 数据库路径 |
 | `NEO4J_URL` | `bolt://localhost:7687` | Neo4j Bolt URL；可回退到 `MEMGRAPH_URL` |
 | `NEO4J_USERNAME` | — | 可回退到 `MEMGRAPH_USERNAME` |
 | `NEO4J_PASSWORD` | — | 可回退到 `MEMGRAPH_PASSWORD` |
 | `NEO4J_DATABASE` | `neo4j` | Neo4j database |
+| `HYDRADB_URL` | `bolt://localhost:7687` | HydraDB Bolt URL |
+| `HYDRADB_USERNAME` | `hydradb` | 任意非空用户名 |
+| `HYDRADB_PASSWORD` | — | HydraDB bearer token，必填 |
+| `HYDRADB_DATABASE` | `default` | HydraDB graph id |
+
+HydraDB 没有属性索引、唯一约束和向量索引。L6 schema 的图向量召回走客户端精确 cosine，不是 Neo4j 的向量索引。`RELATED_TO` 仍写两条有向边。`created_at` 在更新时先读再写，这一步不是原子的。
 
 Graph 写入和读侧 Rerank 的高级开关见 [pro_graph_design.md](pro_graph_design.md)。
 

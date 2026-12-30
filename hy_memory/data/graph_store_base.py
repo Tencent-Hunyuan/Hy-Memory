@@ -6,6 +6,7 @@ Agent Memory V2 - GraphStore 抽象基类
 当前支持:
 - Kuzu (嵌入式)
 - Neo4j (客户端-服务端)
+- HydraDB (Bolt, 对象存储上的图)
 
 图 Schema:
   节点类型:

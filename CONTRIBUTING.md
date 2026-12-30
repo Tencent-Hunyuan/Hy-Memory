@@ -32,9 +32,9 @@ pnpm check
 Changes that affect both components should include focused SDK tests at the
 repository root and MemHub tests under `memhub/`.
 
-### Graph backend tests (Kuzu / Neo4j)
+### Graph backend tests (Kuzu / Neo4j / HydraDB)
 
-The graph end-to-end tests are parameterized over both backends. Kuzu is embedded
+The graph end-to-end tests are parameterized over the backends. Kuzu is embedded
 and always runs; Neo4j is **skipped unless you point it at a live instance**:
 
 ```bash
@@ -47,14 +47,28 @@ HY_TEST_NEO4J_PASSWORD=testpassword \
   pytest tests/test_memory_graph.py -v
 ```
 
-Please run these before touching `data/graph_store_neo4j.py`. Cypher differs
-enough between the two engines that Kuzu-only runs have shipped real bugs — e.g.
-Neo4j rejects `ORDER BY` on a variable that is not projected after
-`RETURN DISTINCT`, and several graph methods swallow exceptions and return empty,
-so a broken query looks like "no data" rather than an error.
+HydraDB is **skipped unless you point it at a live instance**. Start a throwaway
+node with the Docker command in the HydraDB README, then:
+
+```bash
+HY_TEST_HYDRADB_URL=bolt://127.0.0.1:7687 \
+HY_TEST_HYDRADB_PASSWORD=local-development-token-32-bytes \
+  pytest tests/test_memory_graph.py -v
+```
+
+Please run these before touching `data/graph_store_neo4j.py` or
+`data/graph_store_hydradb.py`. Cypher differs enough between the engines that
+Kuzu-only runs have shipped real bugs — e.g. Neo4j rejects `ORDER BY` on a
+variable that is not projected after `RETURN DISTINCT`, and several graph
+methods swallow exceptions and return empty, so a broken query looks like
+"no data" rather than an error.
 
 > The tests wipe all `Memory` / `Topic` / `VdbRef` / `User` nodes in the target
-> Neo4j database, so point them at a throwaway instance, never a shared one.
+> Neo4j or HydraDB database, so point them at a throwaway instance, never a
+> shared one.
+
+HydraDB has no vector index. Graph L6 schema recall uses exact client-side
+cosine over embeddings stored on Memory nodes.
 
 ## Code Style
 
