@@ -18,8 +18,8 @@ Graph availability depends on the processing mode:
 | `pro` | Controlled by `MEMORY_ENABLE_GRAPH`, default `false` |
 | `ultra` | Enabled |
 
-The default backend is embedded Kuzu. Neo4j is available through the `graph`
-optional dependency.
+The default backend is embedded Kuzu. Neo4j, Memgraph, and HydraDB are available
+through the `graph` optional dependency.
 
 ```bash
 # Embedded, single-process deployment
@@ -34,10 +34,22 @@ NEO4J_URL=bolt://localhost:7687
 NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=secret
 NEO4J_DATABASE=neo4j
+
+# HydraDB, data on object storage or a local directory
+MEMORY_GRAPH_PROVIDER=hydradb
+HYDRADB_URL=bolt://localhost:7687
+HYDRADB_USERNAME=hydradb
+HYDRADB_PASSWORD=replace-with-the-hydradb-token
+HYDRADB_DATABASE=default
 ```
 
-Kuzu permits only one process to open a database path. Use Neo4j when several
-workers must share the same Graph.
+Kuzu permits only one process to open a database path. Use Neo4j, Memgraph, or
+HydraDB when several workers must share the same Graph.
+
+HydraDB speaks Bolt and a subset of Cypher. It needs caller-supplied integer
+node ids, has no schema indexes or vector indexes, and does not support
+`ON CREATE` / `ON MATCH`. L6 schema vector recall on HydraDB is exact
+client-side cosine over stored embeddings, not a Neo4j vector index.
 
 ## 2. Write-side projection
 
@@ -262,6 +274,7 @@ statistics and errors.
 | GraphStore interface | `hy_memory/data/graph_store_base.py` |
 | Kuzu backend | `hy_memory/data/graph_store_kuzu.py` |
 | Neo4j backend | `hy_memory/data/graph_store_neo4j.py` |
+| HydraDB backend | `hy_memory/data/graph_store_hydradb.py` |
 | Graph backfill API | `HyMemoryClient.build_memory_graph()` |
 
 Tests covering these contracts live primarily in `tests/test_memory_graph.py`,

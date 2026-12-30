@@ -834,14 +834,14 @@ class ExtractorConfig:
 
 @dataclass
 class GraphStoreConfig:
-    """图存储配置 (Kuzu / Neo4j / Memgraph)"""
+    """图存储配置 (Kuzu / Neo4j / Memgraph / HydraDB)"""
 
-    provider: str = None  # "kuzu" | "neo4j" | "memgraph"
+    provider: str = None  # "kuzu" | "neo4j" | "memgraph" | "hydradb"
     db_path: str = None  # Kuzu 数据库路径
-    url: str = None  # Neo4j/Memgraph bolt URL
-    username: str = None  # Neo4j/Memgraph 用户名
-    password: str = None  # Neo4j/Memgraph 密码
-    database: str = None  # Neo4j 数据库名
+    url: str = None  # Neo4j/Memgraph/HydraDB bolt URL
+    username: str = None  # Neo4j/Memgraph 用户名；HydraDB 任意非空用户名
+    password: str = None  # Neo4j/Memgraph 密码；HydraDB bearer token
+    database: str = None  # Neo4j 数据库名；HydraDB graph id
     # Kuzu 内存上限。Kuzu 默认 buffer pool ≈ 物理内存的 80%，嵌入式记忆图用不到。
     buffer_pool_mb: int = None  # env: MEMORY_GRAPH_BUFFER_POOL_MB，默认 512；0 = Kuzu 默认
     max_threads: int = None     # env: MEMORY_GRAPH_MAX_THREADS，默认 4；0 = Kuzu 默认（全部核）
@@ -906,20 +906,31 @@ class GraphStoreConfig:
                 "MEMORY_GRAPH_DB_PATH",
                 os.path.join(_default_data_dir(), "data", "kuzu_db"),
             )
-        if self.url is None:
-            self.url = os.getenv(
-                "NEO4J_URL", os.getenv("MEMGRAPH_URL", "bolt://localhost:7687")
-            )
-        if self.username is None:
-            self.username = os.getenv(
-                "NEO4J_USERNAME", os.getenv("MEMGRAPH_USERNAME", "")
-            )
-        if self.password is None:
-            self.password = os.getenv(
-                "NEO4J_PASSWORD", os.getenv("MEMGRAPH_PASSWORD", "")
-            )
-        if self.database is None:
-            self.database = os.getenv("NEO4J_DATABASE", "neo4j")
+        provider_name = str(self.provider or "").lower().strip()
+        if provider_name == "hydradb":
+            if self.url is None:
+                self.url = os.getenv("HYDRADB_URL", "bolt://localhost:7687")
+            if self.username is None:
+                self.username = os.getenv("HYDRADB_USERNAME", "hydradb")
+            if self.password is None:
+                self.password = os.getenv("HYDRADB_PASSWORD", "")
+            if self.database is None:
+                self.database = os.getenv("HYDRADB_DATABASE", "default")
+        else:
+            if self.url is None:
+                self.url = os.getenv(
+                    "NEO4J_URL", os.getenv("MEMGRAPH_URL", "bolt://localhost:7687")
+                )
+            if self.username is None:
+                self.username = os.getenv(
+                    "NEO4J_USERNAME", os.getenv("MEMGRAPH_USERNAME", "")
+                )
+            if self.password is None:
+                self.password = os.getenv(
+                    "NEO4J_PASSWORD", os.getenv("MEMGRAPH_PASSWORD", "")
+                )
+            if self.database is None:
+                self.database = os.getenv("NEO4J_DATABASE", "neo4j")
         if self.buffer_pool_mb is None:
             self.buffer_pool_mb = _get_env_int("MEMORY_GRAPH_BUFFER_POOL_MB", 512)
         if self.max_threads is None:
@@ -1499,7 +1510,7 @@ class MemoryConfig:
         print(f"  Embedding Dims: {self.vector_store.embedding_dims}")
         print("[Graph Store]")
         print(f"  Provider: {self.graph_store.provider}")
-        if self.graph_store.provider == "neo4j":
+        if self.graph_store.provider in ("neo4j", "memgraph", "hydradb"):
             print(f"  URL: {self.graph_store.url}")
             print(f"  Database: {self.graph_store.database}")
         else:

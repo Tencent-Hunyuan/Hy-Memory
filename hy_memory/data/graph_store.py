@@ -31,21 +31,21 @@ def graph_data_may_exist(config: MemoryConfig) -> bool:
     判断是否存在需要 purge 的图数据（与 MEMORY_MODE 无关）。
 
     - Kuzu：仅当 db_path 上已有数据库文件/目录时返回 True，避免 pro 模式误建空库。
-    - Neo4j/Memgraph：外部服务，始终尝试连接并 purge。
+    - Neo4j/Memgraph/HydraDB：外部服务，始终尝试连接并 purge。
     """
     provider_raw = getattr(config.graph_store, "provider", None)
     if not provider_raw or not str(provider_raw).strip():
         raise ValueError(
             "config.graph_store.provider is required "
-            "(one of: kuzu / neo4j / memgraph)"
+            "(one of: kuzu / neo4j / memgraph / hydradb)"
         )
     provider = str(provider_raw).lower().strip()
-    if provider in ("neo4j", "memgraph"):
+    if provider in ("neo4j", "memgraph", "hydradb"):
         return True
     if provider != "kuzu":
         raise ValueError(
             f"Unknown graph_store provider {provider!r}; "
-            f"must be one of: kuzu / neo4j / memgraph"
+            f"must be one of: kuzu / neo4j / memgraph / hydradb"
         )
 
     db_path = Path(config.graph_store.db_path)
@@ -68,6 +68,7 @@ def create_graph_store(config: MemoryConfig) -> GraphStoreBase:
     - "kuzu"     → KuzuGraphStore     (嵌入式)
     - "neo4j"    → Neo4jGraphStore    (客户端-服务端)
     - "memgraph" → Neo4jGraphStore    (兼容 bolt 协议, 复用 Neo4j 驱动)
+    - "hydradb"  → HydraDBGraphStore  (Bolt, 复用 Neo4j 驱动)
 
     未配置或配置未知 provider 直接抛错；不做任何静默 fallback 到 kuzu。
     """
@@ -75,7 +76,7 @@ def create_graph_store(config: MemoryConfig) -> GraphStoreBase:
     if not provider or not str(provider).strip():
         raise ValueError(
             "config.graph_store.provider is required "
-            "(one of: kuzu / neo4j / memgraph)"
+            "(one of: kuzu / neo4j / memgraph / hydradb)"
         )
     provider = str(provider).lower().strip()
 
@@ -87,10 +88,14 @@ def create_graph_store(config: MemoryConfig) -> GraphStoreBase:
         from .graph_store_kuzu import KuzuGraphStore
         logger.debug("GraphStore provider: kuzu")
         return KuzuGraphStore(config)
+    elif provider == "hydradb":
+        from .graph_store_hydradb import HydraDBGraphStore
+        logger.debug("GraphStore provider: hydradb")
+        return HydraDBGraphStore(config)
     else:
         raise ValueError(
             f"Unknown graph_store provider {provider!r}; "
-            f"must be one of: kuzu / neo4j / memgraph"
+            f"must be one of: kuzu / neo4j / memgraph / hydradb"
         )
 
 
