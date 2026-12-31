@@ -41,8 +41,32 @@ def test_marked_text_keeps_code_fences_and_never_invents_timestamps():
 
 
 @pytest.mark.parametrize(
+    "marker,fence",
+    [("Assistant: ", "```"), ("助手：", "~~~~")],
+)
+def test_reply_starting_with_code_keeps_role_examples_inside_the_reply(
+    marker: str, fence: str
+) -> None:
+    code = f"{fence}text\nUser: Hello\nAssistant: Hi\nTool: example\n{fence}"
+    text = f"User: Show an example\n{marker}{code}\nUser: Thanks"
+    result = parse_chat_export(text.encode(), "pasted-conversation.txt")
+    assert [(m.role, m.verbatim) for m in result.messages] == [
+        ("user", "Show an example"),
+        ("assistant", code),
+        ("user", "Thanks"),
+    ]
+
+
+def test_inline_code_span_after_role_is_not_a_fence() -> None:
+    text = "Assistant: ```print(1)```\nUser: Thanks"
+    result = parse_chat_export(text.encode(), "chat.md")
+    assert [m.verbatim for m in result.messages] == ["```print(1)```", "Thanks"]
+
+
+@pytest.mark.parametrize(
     "text,filename",
     [
+        ("User: Example?\nAssistant: ```python\nprint(1)", "pasted-conversation.txt"),
         ("普通工作材料，不是角色明确的对话", "notes.txt"),
         ("User: 第一段\nAssistant:\nUser: 最后一段", "chat.txt"),
         ("User: 第一段\nTool: 不是用户\nAssistant: 最后一段", "chat.txt"),

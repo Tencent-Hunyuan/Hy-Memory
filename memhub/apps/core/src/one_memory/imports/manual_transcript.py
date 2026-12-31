@@ -87,6 +87,16 @@ def parse_manual_json(data: list[object], identity: str) -> list[ParsedMessage]:
     return messages
 
 
+def _opening_fence(line: str) -> tuple[str, int] | None:
+    opening = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})", line)
+    if not opening:
+        return None
+    # A backtick fence cannot have backticks in its info string (e.g. an inline span).
+    if opening[1][0] == "`" and "`" in line[opening.end() :]:
+        return None
+    return opening[1][0], len(opening[1])
+
+
 def parse_marked_text(text: str) -> list[ParsedMessage]:
     identity = "manual:" + hashlib.sha256(text.encode()).hexdigest()
     messages: list[ParsedMessage] = []
@@ -123,6 +133,7 @@ def parse_marked_text(text: str) -> list[ParsedMessage]:
             role = ROLES[(marker[1] or marker[3]).lower()]
             start, content = number, []
             if marker[1] and marker[2]:
+                fence = _opening_fence(marker[2])
                 content.append(marker[2] + ("\n" if line.endswith("\n") else ""))
             continue
         if UNSUPPORTED.match(plain):
@@ -134,9 +145,7 @@ def parse_marked_text(text: str) -> list[ParsedMessage]:
                 title = plain[2:].strip()
                 continue
             raise ManualTranscriptError("missing_role", f"line:{number}", plain)
-        opening = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})", plain)
-        if opening:
-            fence = (opening[1][0], len(opening[1]))
+        fence = _opening_fence(plain)
         content.append(line)
     if fence:
         raise ManualTranscriptError("unclosed_code", f"line:{start}", "".join(content))
