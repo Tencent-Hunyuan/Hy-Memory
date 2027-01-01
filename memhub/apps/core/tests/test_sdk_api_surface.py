@@ -21,6 +21,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
@@ -539,6 +540,36 @@ def test_long_semantic_raw_hit_cannot_erase_an_earlier_match(tmp_path, monkeypat
         )
         assert single.json()["items"][0]["truncated"] is True
         assert single.json()["truncated"] is True
+
+    run_with_sdk(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.fresh_sdk
+@pytest.mark.parametrize(("raw_unit", "lines"), [("turn", 300), ("turn", 500), ("raw", 500)])
+def test_raw_context_keeps_the_match_at_the_end_of_a_build_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_unit: str, lines: int
+) -> None:
+    async def scenario(app: FastAPI, sdk: RecordingSdk, client: AsyncClient) -> None:
+        app.state.memory_mode = lambda: "lite"
+        log = "\n".join(f"> Task :feature{i}:compileDebugKotlin UP-TO-DATE" for i in range(lines))
+        error = "INSTALL_FAILED_VERSION_DOWNGRADE"
+        monkeypatch.setitem(RAW_ROWS["local"][0], "content", f"[user]: {log}\nFailure [{error}]")
+        response = await client.post(
+            "/api/v2/context/search",
+            json={
+                "query": error.lower(),
+                "kinds": ["raw"],
+                "raw_unit": raw_unit,
+                "character_budget": 12_000,
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        first = body["items"][0]
+        assert first["raw_id"] == "raw-1"
+        assert first["content"].endswith(f"Failure [{error}]")
+        assert first["truncated"] and body["truncated"]
+        assert body["used_characters"] == len(first["content"]) == 12_000
 
     run_with_sdk(tmp_path, monkeypatch, scenario)
 
