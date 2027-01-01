@@ -137,6 +137,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.localStorage.removeItem(LANGUAGE_STORAGE_KEY);
   if (originalShowModal)
@@ -480,9 +481,13 @@ it.each([
 ] as const)(
   "renders the %s state without claiming external adoption",
   async (state, label, headline) => {
+    // Keep the event on the previous local day, in the same year.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-09-21T12:00:00"));
     getHistory.mockResolvedValue(
       page([
         event("state", {
+          occurred_at: new Date("2026-09-20T11:03:37").toISOString(),
           state,
           host_id: null,
           installation_id: null,
@@ -500,7 +505,7 @@ it.each([
     );
     expect(
       screen.getByRole("heading", {
-        name: /^未记录 · 09\/20 \d{2}:03$/,
+        name: "未记录 · 09/20 11:03",
       }),
     ).toBeTruthy();
     expect(screen.getByText("没有找到相关内容")).toBeTruthy();
