@@ -50,7 +50,7 @@ def recall_total_timeout_seconds(timeout_ms: int) -> float:
     return min(timeout_ms / 1_000 + RECALL_TOTAL_GRACE_SECONDS, RECALL_TOTAL_CEILING_SECONDS)
 
 
-def _bounded_raw_excerpt(content: str, query: str, limit: int) -> str:
+def bounded_raw_excerpt(content: str, query: str, limit: int) -> str:
     """Fit one raw hit without discarding the highest-ranked candidate.
 
     Prefer the literal query, then its longest matching word. A semantic hit
@@ -242,7 +242,7 @@ async def _raw_recall(
             )
         content = hit.content
         if len(content) > remaining:
-            content = _bounded_raw_excerpt(content, request.query, remaining)
+            content = bounded_raw_excerpt(content, request.query, remaining)
             truncated_by = TruncationBudget.CHARACTER
         hits.append(
             RecallHit(

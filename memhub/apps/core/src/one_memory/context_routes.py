@@ -32,6 +32,7 @@ from one_memory.hy_sdk_types import (
 )
 from one_memory.imports.storage import EvidenceStore
 from one_memory.raw_turns import raw_display_turns, turns_for_hit
+from one_memory.recall_fallback import bounded_raw_excerpt
 from one_memory.sdk_search_options import SdkSearchFilters, SearchLane
 from one_memory.semantic_deadline import SemanticMemoryHit
 from one_memory.user_scope import owns
@@ -93,11 +94,15 @@ def hit_namespace(hit: SemanticMemoryHit) -> dict[str, str]:
     return {}
 
 
-def bounded_context_content(content: str) -> tuple[str, bool]:
+def bounded_context_content(
+    content: str, *, query: str | None = None, limit: int = SDK_CONTEXT_CONTENT_LIMIT
+) -> tuple[str, bool]:
     """Fit SDK text into its wire contract before Pydantic validates it."""
-    if len(content) <= SDK_CONTEXT_CONTENT_LIMIT:
+    if len(content) <= limit:
         return content, False
-    return content[:SDK_CONTEXT_CONTENT_LIMIT], True
+    if query is not None:
+        return bounded_raw_excerpt(content, query, limit), True
+    return content[:limit], True
 
 
 def sdk_context_router(dependencies: Sequence[Depends]) -> APIRouter:
@@ -180,7 +185,7 @@ def sdk_context_router(dependencies: Sequence[Depends]) -> APIRouter:
                 )
                 turns = raw_display_turns(hit) if value.raw_unit == "turn" else ()
                 if not turns:
-                    content, truncated = bounded_context_content(hit.content)
+                    content, truncated = bounded_context_content(hit.content, query=value.query)
                     primary.append(
                         SdkRawContextItem(
                             raw_id=hit.raw_id,
@@ -198,7 +203,7 @@ def sdk_context_router(dependencies: Sequence[Depends]) -> APIRouter:
                 # with the hit's score.
                 shown: list[SdkRawContextItem] = []
                 for turn in turns_for_hit(turns, value.query):
-                    content, truncated = bounded_context_content(turn.content)
+                    content, truncated = bounded_context_content(turn.content, query=value.query)
                     shown.append(
                         SdkRawContextItem(
                             raw_id=hit.raw_id,
@@ -395,7 +400,10 @@ def sdk_context_router(dependencies: Sequence[Depends]) -> APIRouter:
                 truncated = True
                 break
             if len(content) > remaining:
-                item = item.model_copy(update={"content": content[:remaining], "truncated": True})
+                excerpt, _ = bounded_context_content(
+                    content, query=value.query if item.kind == "raw" else None, limit=remaining
+                )
+                item = item.model_copy(update={"content": excerpt, "truncated": True})
                 truncated = True
             truncated = truncated or item.truncated
             selected.append(item)
