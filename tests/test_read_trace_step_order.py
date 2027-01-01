@@ -1,115 +1,74 @@
-"""read trace 的步骤顺序必须按真实发生时刻，历史行（event_at_ms=0）不能插队到最前。"""
+"""Inspector 读取旧版和新版步骤时应使用同一时间轴。"""
 
 import asyncio
-import types
-from datetime import datetime
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
-from hy_memory.inspector import MemoryInspector
+import pytest
 
-
-class _FakeCache:
-    def __init__(self, rows):
-        self._rows = rows
-
-    async def get_pipeline_logs(self, request_id=None, user_id=None, step=None, limit=100):
-        return [dict(row) for row in self._rows]
+from hy_memory import inspector
+from hy_memory.config import MemoryConfig
+from hy_memory.data.cache_sqlite import SqliteCache
 
 
-def _ms(hour, minute, second=0, micro=0):
-    return int(datetime(2026, 2, 3, hour, minute, second, micro).timestamp() * 1000)
+def _ms(minute):
+    return int(datetime(2026, 2, 3, 10, minute).timestamp() * 1000)
 
 
-def _inspector(rows):
-    async def run():
-        insp = MemoryInspector.__new__(MemoryInspector)
-        insp._cache = _FakeCache(rows)
-        insp._loop_thread = types.SimpleNamespace(_loop=asyncio.get_running_loop())
-        return await insp.async_get_read_trace("req-1")
+@pytest.mark.asyncio
+async def test_read_trace_interleaves_legacy_steps(tmp_path):
+    cfg = MemoryConfig.from_dict({
+        "cache": {"backend": "sqlite", "db_path": str(tmp_path / "trace.db")},
+    })
+    cache = SqliteCache(cfg)
+    await cache.initialize()
+    try:
+        for step, minute in [
+            ("READ_SUMMARY", 7), ("READ_RECALL_VEC", 6), ("READ_REQUEST", 5),
+        ]:
+            assert await cache.store_pipeline_log(
+                "req", "user", "agent", step, "", "", event_at_ms=_ms(minute),
+            )
+        # 旧表补列后 event_at_ms 默认为 0。新写入接口会自动填入当前时间。
+        with cache._conn:
+            cache._conn.execute(
+                "UPDATE pipeline_logs_v2 SET event_at_ms = 0, created_at = ? WHERE step = ?",
+                ("2026-02-03 10:06:00", "READ_RECALL_VEC"),
+            )
+        client = SimpleNamespace(
+            _cache=cache, _loop_thread=SimpleNamespace(_loop=asyncio.get_running_loop()),
+        )
+        trace = await inspector.MemoryInspector(client).async_get_read_trace("req")
+        assert [row["step"] for row in trace["steps"]] == [
+            "READ_REQUEST", "READ_RECALL_VEC", "READ_SUMMARY",
+        ]
+    finally:
+        await cache.close()
 
-    return asyncio.run(run())
 
-
-def test_legacy_rows_without_event_time_do_not_jump_to_the_front():
-    """补列之前写入的行 event_at_ms=0：应按 created_at 与其它行一起参与排序。"""
-
+def test_missing_or_invalid_times_sort_last_in_input_order():
     rows = [
-        # 后发生、但缺 event_at_ms 的历史行
-        {"step": "READ_RECALL_VEC", "event_at_ms": 0, "created_at": "2026-02-03T10:06:00.000",
-         "parsed": "", "prompt": "", "response": ""},
-        # 先发生、带 event_at_ms 的新行
-        {"step": "READ_REQUEST", "event_at_ms": _ms(10, 5, 0), "created_at": "2026-02-03T10:05:00.000",
-         "parsed": "", "prompt": "", "response": ""},
+        {"event_at_ms": 0, "created_at": "not-a-date"},
+        {"event_at_ms": _ms(5), "created_at": None},
+        {"event_at_ms": 0, "created_at": None},
+        {"created_at": "2026-02-03T10:05:00"},
+        {"event_at_ms": "invalid", "created_at": "2026-02-03T10:04:00"},
+    ]
+    assert sorted(rows, key=inspector._log_time_key) == [
+        rows[4], rows[1], rows[3], rows[0], rows[2],
     ]
 
-    trace = _inspector(rows)
-    assert [step["step"] for step in trace["steps"]] == ["READ_REQUEST", "READ_RECALL_VEC"]
 
-
-def test_rows_with_event_time_keep_their_occurrence_order():
-    """带 event_at_ms 的行仍按发生时刻排，而不是按入库顺序。"""
-
-    rows = [
-        {"step": "READ_SUMMARY", "event_at_ms": _ms(10, 5, 2), "created_at": "2026-02-03T10:05:02.000",
-         "parsed": "", "prompt": "", "response": ""},
-        {"step": "READ_REQUEST", "event_at_ms": _ms(10, 5, 0), "created_at": "2026-02-03T10:05:00.000",
-         "parsed": "", "prompt": "", "response": ""},
+@pytest.mark.parametrize("value", [
+    datetime(2026, 2, 3, 10, 6, tzinfo=timezone.utc),
+    "2026-02-03T10:06:00Z",
+    "2026-02-03T11:06:00+01:00",
+])
+def test_legacy_times_use_their_own_timezone(value):
+    utc_ms = int(datetime(2026, 2, 3, 10, 6, tzinfo=timezone.utc).timestamp() * 1000)
+    before = {"event_at_ms": utc_ms - 1}
+    after = {"event_at_ms": utc_ms + 1}
+    legacy = {"created_at": value}
+    assert sorted([after, legacy, before], key=inspector._log_time_key) == [
+        before, legacy, after,
     ]
-
-    trace = _inspector(rows)
-    assert [step["step"] for step in trace["steps"]] == ["READ_REQUEST", "READ_SUMMARY"]
-
-
-def test_unparsable_timestamps_sort_last_instead_of_first():
-    """两个时间都读不出来时排到最后，且不打乱其它行的相对顺序。"""
-
-    rows = [
-        {"step": "READ_RECALL_VEC", "event_at_ms": 0, "created_at": "not-a-date",
-         "parsed": "", "prompt": "", "response": ""},
-        {"step": "READ_REQUEST", "event_at_ms": _ms(10, 5, 0), "created_at": "2026-02-03T10:05:00.000",
-         "parsed": "", "prompt": "", "response": ""},
-    ]
-
-    trace = _inspector(rows)
-    assert [step["step"] for step in trace["steps"]] == ["READ_REQUEST", "READ_RECALL_VEC"]
-
-
-def test_normalizes_created_at_forms_python_39_cannot_parse(monkeypatch):
-    """3.9/3.10 的 fromisoformat 只认严格 T 分隔，不认 "Z"、也不认空格。
-
-    created_at 由不同写入方落库，这两种写法都会出现；不归一化就会被当成
-    「解析失败」整组排到最后。用替身模拟 3.9 的解析器来锁住这条。
-    """
-    import hy_memory.inspector as inspector_module
-
-    class _Python39Datetime(datetime):
-        @classmethod
-        def fromisoformat(cls, value):
-            if "Z" in value or " " in value:
-                raise ValueError("Invalid isoformat string")
-            return datetime.fromisoformat(value)
-
-    monkeypatch.setattr(inspector_module, "datetime", _Python39Datetime)
-
-    utc_key = inspector_module._log_time_key(
-        {"event_at_ms": 0, "created_at": "2026-02-03T10:06:00Z"}
-    )
-    space_key = inspector_module._log_time_key(
-        {"event_at_ms": 0, "created_at": "2026-02-03 10:05:00"}
-    )
-
-    assert utc_key[0] != float("inf")
-    assert space_key[0] != float("inf")
-    assert space_key[0] < utc_key[0]
-
-
-def test_missing_created_at_does_not_break_the_sort():
-    """两个时间列都缺失时排最后，且不与其它行的键比较出 TypeError。"""
-    rows = [
-        {"step": "READ_RECALL_VEC", "event_at_ms": 0, "created_at": None,
-         "parsed": "", "prompt": "", "response": ""},
-        {"step": "READ_REQUEST", "event_at_ms": _ms(10, 5, 0), "created_at": None,
-         "parsed": "", "prompt": "", "response": ""},
-    ]
-
-    trace = _inspector(rows)
-    assert [step["step"] for step in trace["steps"]] == ["READ_REQUEST", "READ_RECALL_VEC"]
