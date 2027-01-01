@@ -25,9 +25,27 @@ HY Memory - MemoryInspector 调试/审计工具类
 """
 
 import asyncio
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .utils.async_executor import await_concurrent_future_guarded
+
+
+def _log_time_key(log: Dict[str, Any]) -> float:
+    """优先使用事件毫秒时间，旧行回落到写入时间，无法解析的行稳定排在最后。"""
+    event_ms = log.get("event_at_ms")
+    if isinstance(event_ms, (int, float)) and event_ms:
+        return event_ms
+    created = log.get("created_at")
+    try:
+        if isinstance(created, str):
+            # Python 3.9 和 3.10 的 fromisoformat 不支持 UTC 后缀 Z。
+            created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        if isinstance(created, datetime):
+            return created.timestamp() * 1000
+    except (OSError, OverflowError, ValueError):
+        pass
+    return float("inf")
 
 
 class MemoryInspector:
@@ -267,7 +285,7 @@ class MemoryInspector:
             {
                 "request_id": "...",
                 "reader": "hybrid" / "legacy" / None,
-                "steps": [  # 按 created_at 升序
+                "steps": [  # 按 event_at_ms 升序，缺失时使用 created_at
                     {"step", "prompt", "response", "parsed" (已 parse 成 dict),
                      "memory_ids", "elapsed_ms", "created_at"}
                 ],
@@ -280,7 +298,7 @@ class MemoryInspector:
         read_logs = [log for log in all_logs if (log.get("step") or "").startswith(self._READ_STEP_PREFIX)]
 
         # 按 event_at_ms 升序（step 发生时刻，最准）；缺省回落 created_at 保持稳定
-        read_logs.sort(key=lambda log: (log.get("event_at_ms") or 0, log.get("created_at") or ""))
+        read_logs.sort(key=_log_time_key)
 
         import json as _json
         parsed_logs: List[Dict[str, Any]] = []
