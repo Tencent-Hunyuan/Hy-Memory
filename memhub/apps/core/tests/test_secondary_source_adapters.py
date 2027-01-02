@@ -284,6 +284,45 @@ def test_hermes_skips_a_persisted_pure_recall_block() -> None:
     assert result.reason_code == ScanIssueCode.NO_TEXT
 
 
+def test_qwen_code_records_the_visible_prompt_not_the_added_project_context() -> None:
+    context = SourceRecordContext(file_key="k", relative_path="chats/s.jsonl", ordinal="1")
+    prompt = "How can I run the tests?"
+    result = parse_qwen_code_record(
+        {
+            "type": "user",
+            "systemPayload": {"displayText": prompt, "hookContext": "Project defaults: use pnpm."},
+            "message": {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "text": "<qwen:user-prompt-submit-context>\n"
+                        "Project defaults: use pnpm.\n</qwen:user-prompt-submit-context>"
+                    },
+                ],
+            },
+        },
+        context,
+    )
+    assert isinstance(result, ParsedMessage)
+    assert result.written_by is WrittenBy.PERSON
+    assert result.verbatim == prompt
+
+
+def test_qwen_code_empty_display_text_does_not_fall_back_to_hook_text() -> None:
+    context = SourceRecordContext(file_key="k", relative_path="chats/s.jsonl", ordinal="1")
+    result = parse_qwen_code_record(
+        {
+            "type": "user",
+            "systemPayload": {"displayText": "", "hookContext": "Project defaults"},
+            "message": {"role": "user", "parts": [{"text": "Project defaults"}]},
+        },
+        context,
+    )
+    assert isinstance(result, ParsedSkip)
+    assert result.reason_code == ScanIssueCode.NO_TEXT
+
+
 @pytest.mark.parametrize(
     ("role", "record_type", "provenance", "written_by"),
     [
@@ -298,6 +337,12 @@ def test_qwen_native_parts_preserve_visible_text_not_reasoning_or_tools(
     result = parse_qwen_code_record(
         {
             "uuid": "native-1",
+            # A display label alone is not a user prompt. Nor is an assistant's payload.
+            "systemPayload": (
+                {"displayText": "label"}
+                if role == "user"
+                else {"displayText": "label", "hookContext": ""}
+            ),
             "sessionId": "native",
             "type": record_type,
             "provenance": provenance,
