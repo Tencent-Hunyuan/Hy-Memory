@@ -145,7 +145,19 @@ def parse_qwen_code_record(
     if message and "parts" in message:
         # Native 0.23 logs include private thoughts and function responses in
         # the same parts array. Only visible text is conversation evidence.
-        text = _native_visible_parts(message.get("parts"))
+        # Qwen Code records the model-facing parts after UserPromptSubmit hooks.
+        # Only paired prompt metadata identifies the text the person actually saw.
+        payload = as_record(record.get("systemPayload")) or {}
+        display = payload.get("displayText")
+        if (
+            record_type == "user"
+            and role == "user"
+            and isinstance(payload.get("hookContext"), str)
+            and isinstance(display, str)
+        ):
+            text = first_string(display)
+        else:
+            text = _native_visible_parts(message.get("parts"))
         if text is None and is_agent:
             return _tool_message(record, message, conversation_id)
     else:
